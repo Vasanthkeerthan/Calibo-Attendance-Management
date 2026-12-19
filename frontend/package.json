@@ -4,11 +4,18 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "test": "..\\backend\\.venv\\Scripts\\python.exe verify.py",
+    "capture": "..\\backend\\.venv\\Scripts\\python.exe verify.py --capture",
+    "scan": "..\\backend\\.venv\\Scripts\\python.exe verify.py --scan",
+    "branding": "..\\backend\\.venv\\Scripts\\python.exe verify.py --branding",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/fira-code": "^5.3.1",
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "@tabler/core": "^1.0.0",
     "@tabler/icons-react": "^3.29.0",
     "apexcharts": "^4.1.0",
@@ -20,6 +27,8 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "axe-core": "^4.14.1",
+    "playwright-core": "^1.56.1",
     "typescript": "^5.7.2",
     "vite": "^6.0.11"
   }

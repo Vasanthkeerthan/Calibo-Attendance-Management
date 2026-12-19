@@ -1,40 +1,18 @@
-import { useEffect, useState } from "react";
+import { IconCalendarEvent, IconCheck, IconClock, IconUserOff } from "@tabler/icons-react";
+
 import { Link } from "react-router-dom";
-import {
-  IconCalendarEvent,
-  IconCalendarStats,
-  IconCheck,
-  IconClock,
-  IconPercentage,
-  IconUserOff,
-} from "@tabler/icons-react";
-import { apiRequest } from "../../api/client";
+import { useDashboard } from "../../api/dashboard";
 import { ApexChart } from "../../components/ApexChart";
+import { Hero, Tile } from "../../components/Overview";
 import { StatusBadge } from "../../components/StatusBadge";
+import { Failure, Loading } from "../../components/Workspace";
 
 export function LearnerDashboardPage() {
-  const [data, setData] = useState<any>(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    apiRequest("/api/learner/dashboard")
-      .then(setData)
-      .catch((e) => setError(e.message));
-  }, []);
-
-  if (error) return <div className="alert alert-danger">{error}</div>;
-  if (!data) return <div className="text-center py-5">Loading dashboard...</div>;
+  const { data, error } = useDashboard("learner");
+  if (error) return <Failure message={error} />;
+  if (!data) return <Loading />;
 
   const { learner, summary, recent_history } = data;
-  const cards = [
-    { label: "Current Attendance %", value: `${summary.attendance_percentage}%`, icon: <IconPercentage size={20} />, color: "bg-primary-lt text-primary" },
-    { label: "Total Working Days", value: summary.total_working_days, icon: <IconCalendarStats size={20} />, color: "bg-indigo-lt text-indigo" },
-    { label: "Present Days", value: summary.present_days, icon: <IconCheck size={20} />, color: "bg-green-lt text-green" },
-    { label: "Late Days", value: summary.late_days, icon: <IconClock size={20} />, color: "bg-yellow-lt text-yellow" },
-    { label: "Absent Days", value: summary.absent_days, icon: <IconUserOff size={20} />, color: "bg-red-lt text-red" },
-    { label: "Approved Leave Days", value: summary.approved_leave_days, icon: <IconCalendarEvent size={20} />, color: "bg-blue-lt text-blue" },
-  ];
-
   return (
     <>
       <div className="page-header mb-3">
@@ -56,31 +34,40 @@ export function LearnerDashboardPage() {
         </div>
       </div>
 
-      <div className="row row-cards mb-4">
-        {cards.map((c) => (
-          <div className="col-sm-6 col-lg-4" key={c.label}>
-            <div className="card card-sm">
-              <div className="card-body">
-                <div className="row align-items-center">
-                  <div className="col-auto">
-                    <span className={`avatar ${c.color}`}>{c.icon}</span>
-                  </div>
-                  <div className="col">
-                    <div className="h2 m-0">{c.value}</div>
-                    <div className="text-muted small">{c.label}</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        ))}
+      <div className="bento mb-4">
+        <Hero title="Current attendance" rate={summary.attendance_percentage}>
+          <p>
+            <b>{summary.present_days + summary.late_days}</b> attended / {summary.countable_working_days}{" "}
+            countable days
+          </p>
+          <p>{summary.total_working_days} working days</p>
+          <Link to="/learner/leaves">{summary.pending_leave_applications} pending requests</Link>
+        </Hero>
+        <Tile label="Present days" value={summary.present_days} tone="green" icon={<IconCheck />} />
+        <Tile label="Late days" value={summary.late_days} tone="amber" icon={<IconClock />} />
+        <Tile label="Absent days" value={summary.absent_days} tone="red" icon={<IconUserOff />} />
+        <Tile
+          label="Approved leave days"
+          value={summary.approved_leave_days}
+          tone="blue"
+          icon={<IconCalendarEvent />}
+        />
       </div>
-
+      {!recent_history.length ? (
+        <p role="status">No attendance recorded yet.</p>
+      ) : (
+        recent_history[0].status === "Absent" && (
+          <div className="alert alert-warning">
+            Your latest record shows an absence on {recent_history[0].date}. Contact your trainer if this
+            needs correction.
+          </div>
+        )
+      )}
       <div className="row row-cards">
         <div className="col-lg-5">
           <div className="card">
             <div className="card-header">
-              <h3 className="card-title">Attendance Breakdown</h3>
+              <h3 className="card-title">Breakdown · recorded outcomes</h3>
             </div>
             <div className="card-body">
               <ApexChart
@@ -111,7 +98,7 @@ export function LearnerDashboardPage() {
               </Link>
             </div>
             <div className="table-responsive">
-              <table className="table table-vcenter card-table">
+              <table className="table adaptive table-vcenter card-table">
                 <thead>
                   <tr>
                     <th>Date</th>
@@ -127,11 +114,15 @@ export function LearnerDashboardPage() {
                       </td>
                     </tr>
                   ) : (
-                    recent_history.map((r: any) => (
+                    recent_history.map((r) => (
                       <tr key={r.id}>
-                        <td>{r.date}</td>
-                        <td><StatusBadge status={r.status} /></td>
-                        <td className="small text-muted">{r.remarks || "-"}</td>
+                        <td data-label="Date">{r.date}</td>
+                        <td data-label="Status">
+                          <StatusBadge status={r.status} />
+                        </td>
+                        <td data-label="Remarks" className="small text-muted">
+                          {r.remarks || "-"}
+                        </td>
                       </tr>
                     ))
                   )}

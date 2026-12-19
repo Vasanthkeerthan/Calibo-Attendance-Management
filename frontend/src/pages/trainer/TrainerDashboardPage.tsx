@@ -1,5 +1,3 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import {
   IconCalendarEvent,
   IconChecklist,
@@ -8,33 +6,19 @@ import {
   IconUsers,
   IconUsersGroup,
 } from "@tabler/icons-react";
-import { apiRequest } from "../../api/client";
-import { ApexChart } from "../../components/ApexChart";
+
+import { Link } from "react-router-dom";
+import { useDashboard } from "../../api/dashboard";
+import { BatchChart, Hero, Tile } from "../../components/Overview";
 import { StatusBadge } from "../../components/StatusBadge";
+import { Failure, Loading } from "../../components/Workspace";
 
 export function TrainerDashboardPage() {
-  const [data, setData] = useState<any>(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    apiRequest("/api/trainer/dashboard")
-      .then(setData)
-      .catch((e) => setError(e.message));
-  }, []);
-
-  if (error) return <div className="alert alert-danger">{error}</div>;
-  if (!data) return <div className="text-center py-5">Loading dashboard...</div>;
+  const { data, error } = useDashboard("trainer");
+  if (error) return <Failure message={error} />;
+  if (!data) return <Loading />;
 
   const { kpis, batch_stats } = data;
-  const cards = [
-    { label: "Assigned Batches", value: kpis.assigned_batches, icon: <IconUsersGroup size={20} />, color: "bg-blue-lt text-blue" },
-    { label: "Total Learners", value: kpis.total_learners, icon: <IconUsers size={20} />, color: "bg-indigo-lt text-indigo" },
-    { label: "Present Today", value: kpis.present_today, icon: <IconUserCheck size={20} />, color: "bg-green-lt text-green" },
-    { label: "Absent Today", value: kpis.absent_today, icon: <IconUserOff size={20} />, color: "bg-red-lt text-red" },
-    { label: "Approved Leaves Today", value: kpis.approved_leaves_today, icon: <IconCalendarEvent size={20} />, color: "bg-azure-lt text-azure" },
-    { label: "Pending Leave Requests", value: kpis.pending_leaves, icon: <IconChecklist size={20} />, color: "bg-yellow-lt text-yellow" },
-  ];
-
   return (
     <>
       <div className="page-header mb-3">
@@ -48,54 +32,56 @@ export function TrainerDashboardPage() {
               Mark Today's Attendance
             </Link>
             <Link to="/trainer/leaves" className="btn btn-outline-primary">
-              Review Leaves
+              {data.can_approve_leave ? "Review Leaves" : "View Leaves"}
             </Link>
           </div>
         </div>
       </div>
 
-      <div className="row row-cards mb-4">
-        {cards.map((c) => (
-          <div className="col-sm-6 col-lg-4" key={c.label}>
-            <div className="card card-sm">
-              <div className="card-body">
-                <div className="row align-items-center">
-                  <div className="col-auto">
-                    <span className={`avatar ${c.color}`}>{c.icon}</span>
-                  </div>
-                  <div className="col">
-                    <div className="h2 m-0">{c.value}</div>
-                    <div className="text-muted small">{c.label}</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        ))}
+      <div className="bento mb-4">
+        <Hero title="Assigned cohorts">
+          <Link to="/trainer/batches">
+            <IconUsersGroup /> Assigned batches <b>{kpis.assigned_batches}</b>
+          </Link>
+          <Link to="/trainer/batches">
+            <IconUsers /> Total learners <b>{kpis.total_learners}</b>
+          </Link>
+          <p className="mt-3">
+            {kpis.present_today + kpis.absent_today + kpis.approved_leaves_today === 0
+              ? "No attendance recorded today."
+              : "Today’s counts include recorded entries only."}{" "}
+            Check the correction window on each attendance sheet.
+          </p>
+        </Hero>
+        <Tile
+          label="Present today · incl. late"
+          value={kpis.present_today}
+          tone="green"
+          icon={<IconUserCheck />}
+        />
+        <Tile label="Absent today" value={kpis.absent_today} tone="red" icon={<IconUserOff />} />
+        <Tile
+          label="Approved leaves today"
+          value={kpis.approved_leaves_today}
+          tone="blue"
+          icon={<IconCalendarEvent />}
+        />
+        <Tile
+          label="Pending leave requests"
+          value={kpis.pending_leaves}
+          tone="amber"
+          icon={<IconChecklist />}
+          to="/trainer/leaves"
+        />
       </div>
-
       <div className="row row-cards">
         <div className="col-lg-6">
           <div className="card">
             <div className="card-header">
-              <h3 className="card-title">Assigned Batch Attendance %</h3>
+              <h3 className="card-title">Batch attendance · 30 days ago through today</h3>
             </div>
             <div className="card-body">
-              <ApexChart
-                type="bar"
-                height={260}
-                options={{
-                  xaxis: { categories: batch_stats.map((b: any) => b.batch_name) },
-                  yaxis: { max: 100 },
-                  colors: ["#206bc4"],
-                }}
-                series={[
-                  {
-                    name: "Attendance %",
-                    data: batch_stats.map((b: any) => b.attendance_percentage),
-                  },
-                ]}
-              />
+              <BatchChart rows={batch_stats} />
             </div>
           </div>
         </div>
@@ -106,7 +92,7 @@ export function TrainerDashboardPage() {
               <h3 className="card-title">My Assigned Batches</h3>
             </div>
             <div className="table-responsive">
-              <table className="table table-vcenter card-table">
+              <table className="table adaptive table-vcenter card-table">
                 <thead>
                   <tr>
                     <th>Batch</th>
@@ -116,15 +102,19 @@ export function TrainerDashboardPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {batch_stats.map((b: any) => (
+                  {batch_stats.map((b) => (
                     <tr key={b.batch_id}>
-                      <td>
+                      <td data-label="Batch">
                         <div className="fw-semibold">{b.batch_name}</div>
                         <div className="text-muted small">{b.course_name}</div>
                       </td>
-                      <td>{b.learner_count}</td>
-                      <td className="fw-bold">{b.attendance_percentage}%</td>
-                      <td><StatusBadge status={b.status} /></td>
+                      <td data-label="Learners">{b.learner_count}</td>
+                      <td data-label="Attendance %" className="fw-bold">
+                        {b.attendance_percentage}%
+                      </td>
+                      <td data-label="Status">
+                        <StatusBadge status={b.status} />
+                      </td>
                     </tr>
                   ))}
                 </tbody>

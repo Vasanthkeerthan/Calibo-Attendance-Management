@@ -10,7 +10,7 @@ Interactive OpenAPI / Swagger documentation is served live by FastAPI at `/docs`
 - `POST /api/auth/reset-password` — Reset password using reset token.
 
 ## Admin Management (`/api/admin`)
-- `GET /api/admin/dashboard` — Academy KPIs, today's summary, batch comparison, and 7-day trend.
+- `GET /api/admin/dashboard` — Academy KPIs, today's summary, batch comparison, and recorded dates in the ten-calendar-day window ending today.
 - `GET/POST /api/batches`, `GET/PUT/PATCH /api/batches/{id}` — Batch CRUD & status toggle.
 - `GET/POST /api/trainers`, `GET/PUT/PATCH /api/trainers/{id}`, `POST /api/trainers/{id}/assign-batches` — Trainer CRUD & batch assignment.
 - `GET/POST /api/learners`, `GET/PUT/PATCH /api/learners/{id}`, `POST /api/learners/{id}/transfer-batch` — Learner CRUD & batch transfer preserving historical attendance.

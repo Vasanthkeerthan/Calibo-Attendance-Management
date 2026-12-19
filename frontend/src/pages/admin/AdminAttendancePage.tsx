@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from "react";
 import { IconDownload, IconEdit, IconUpload } from "@tabler/icons-react";
+import React, { useEffect, useRef, useState } from "react";
 import { apiRequest, downloadFile } from "../../api/client";
+import { useRecords } from "../../components/Records";
 import { StatusBadge } from "../../components/StatusBadge";
+import { Dialog, localDate, notify, reportError } from "../../components/Workspace";
 import type { Batch } from "../../types";
 
 export function AdminAttendancePage() {
@@ -17,7 +19,7 @@ export function AdminAttendancePage() {
 
   // Manual marking state
   const [markBatchId, setMarkBatchId] = useState("");
-  const [markDate, setMarkDate] = useState(new Date().toISOString().slice(0, 10));
+  const [markDate, setMarkDate] = useState(localDate());
   const [sheet, setSheet] = useState<any>(null);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
@@ -33,43 +35,57 @@ export function AdminAttendancePage() {
   const [importResult, setImportResult] = useState<any>(null);
 
   useEffect(() => {
-    apiRequest<Batch[]>("/api/batches").then((bs) => {
-      setBatches(bs);
-      if (bs[0]) setMarkBatchId(String(bs[0].id));
-    });
+    apiRequest<Batch[]>("/api/batches")
+      .then((bs) => {
+        setBatches(bs);
+        if (bs[0]) setMarkBatchId((current) => current || String(bs[0].id));
+      })
+      .catch(reportError);
   }, []);
 
+  const loadHistoryId = useRef(0);
   const loadHistory = async () => {
+    const version = ++loadHistoryId.current;
     const params = new URLSearchParams();
     if (batchId) params.set("batch_id", batchId);
     if (filterDate) params.set("attendance_date", filterDate);
     if (filterMonth) {
+      if (!/^\d{4}$/.test(filterYear)) return;
       params.set("month", filterMonth);
       params.set("year", filterYear);
     }
     if (filterStatus) params.set("status", filterStatus);
     const res = await apiRequest<any[]>(`/api/attendance/history?${params.toString()}`);
+    if (version !== loadHistoryId.current) return;
     setHistory(res);
   };
 
+  const loadAuditId = useRef(0);
   const loadAudit = async () => {
+    const version = ++loadAuditId.current;
     const params = batchId ? `?batch_id=${batchId}` : "";
     const res = await apiRequest<any[]>(`/api/attendance/audit-logs${params}`);
+    if (version !== loadAuditId.current) return;
     setAuditLogs(res);
   };
 
   useEffect(() => {
-    if (tab === "records") loadHistory();
-    if (tab === "audit") loadAudit();
+    if (tab === "records") loadHistory().catch(reportError);
+    if (tab === "audit") loadAudit().catch(reportError);
   }, [tab, batchId, filterDate, filterMonth, filterYear, filterStatus]);
 
+  const revision = useRef(0);
   const loadSheet = async () => {
+    const id = ++revision.current;
+    setSheet(null);
     if (!markBatchId || !markDate) return;
     setErr("");
     setMsg("");
     try {
-      const res = await apiRequest(`/api/attendance/sheet?batch_id=${markBatchId}&attendance_date=${markDate}`);
-      setSheet(res);
+      const res = await apiRequest(
+        `/api/attendance/sheet?batch_id=${markBatchId}&attendance_date=${markDate}`,
+      );
+      if (id === revision.current) setSheet(res);
     } catch (e: any) {
       setErr(e.message);
     }
@@ -80,7 +96,7 @@ export function AdminAttendancePage() {
   }, [tab, markBatchId, markDate]);
 
   const submitMark = async () => {
-    if (!sheet) return;
+    if (!sheet || sheet.batch_id !== Number(markBatchId) || sheet.attendance_date !== markDate) return;
     setErr("");
     setMsg("");
     try {
@@ -96,8 +112,8 @@ export function AdminAttendancePage() {
           })),
         }),
       });
+      await loadSheet();
       setMsg(res.message);
-      loadSheet();
     } catch (e: any) {
       setErr(e.message);
     }
@@ -112,10 +128,11 @@ export function AdminAttendancePage() {
         body: JSON.stringify({ status: corrStatus, reason: corrReason }),
       });
       setCorrTarget(null);
+      notify("Attendance corrected");
       setCorrReason("");
-      loadHistory();
+      loadHistory().catch(reportError);
     } catch (e: any) {
-      alert(e.message);
+      setErr(e.message);
     }
   };
 
@@ -126,9 +143,21 @@ export function AdminAttendancePage() {
     fd.append("file", importFile);
     const res = await apiRequest("/api/attendance/import", { method: "POST", body: fd });
     setImportResult(res);
-    loadHistory();
+    loadHistory().catch(reportError);
   };
 
+  const list = useRecords(
+    history,
+    "records",
+    (r) => [r.learner_name, r.learner_code, r.status, r.batch_name, r.attendance_date].join(" "),
+    500,
+  );
+  const audit = useRecords(
+    auditLogs,
+    "changes",
+    (r) => [r.learner_name, r.reason, r.attendance_date].join(" "),
+    200,
+  );
   return (
     <>
       <div className="page-header mb-3">
@@ -184,25 +213,56 @@ export function AdminAttendancePage() {
       {tab === "records" && (
         <div className="card">
           <div className="card-header d-flex flex-wrap gap-2">
-            <select className="form-select w-auto" value={batchId} onChange={(e) => setBatchId(e.target.value)}>
+            <select
+              aria-label="Batch"
+              className="form-select w-auto"
+              value={batchId}
+              onChange={(e) => setBatchId(e.target.value)}
+            >
               <option value="">All Batches</option>
               {batches.map((b) => (
-                <option key={b.id} value={b.id}>{b.batch_name}</option>
+                <option key={b.id} value={b.id}>
+                  {b.batch_name}
+                </option>
               ))}
             </select>
             <input
+              aria-label="Filter date"
               type="date"
               className="form-control w-auto"
               value={filterDate}
               onChange={(e) => setFilterDate(e.target.value)}
             />
-            <select className="form-select w-auto" value={filterMonth} onChange={(e) => setFilterMonth(e.target.value)}>
+            <select
+              aria-label="Filter month"
+              className="form-select w-auto"
+              value={filterMonth}
+              onChange={(e) => setFilterMonth(e.target.value)}
+            >
               <option value="">Any Month</option>
               {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                <option key={m} value={m}>Month {m}</option>
+                <option key={m} value={m}>
+                  Month {m}
+                </option>
               ))}
             </select>
-            <select className="form-select w-auto" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
+            {filterMonth && (
+              <input
+                type="number"
+                aria-label="Year"
+                className="form-control w-auto"
+                min="1000"
+                max="9999"
+                value={filterYear}
+                onChange={(e) => setFilterYear(e.target.value)}
+              />
+            )}
+            <select
+              aria-label="Filter status"
+              className="form-select w-auto"
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+            >
               <option value="">All Statuses</option>
               <option value="Present">Present</option>
               <option value="Late">Late</option>
@@ -216,14 +276,16 @@ export function AdminAttendancePage() {
                 setBatchId("");
                 setFilterDate("");
                 setFilterMonth("");
+                setFilterYear(String(new Date().getFullYear()));
                 setFilterStatus("");
               }}
             >
               Reset
             </button>
           </div>
+          {list.controls}
           <div className="table-responsive">
-            <table className="table table-vcenter card-table">
+            <table className="table adaptive table-vcenter card-table">
               <thead>
                 <tr>
                   <th>Date</th>
@@ -235,21 +297,27 @@ export function AdminAttendancePage() {
                 </tr>
               </thead>
               <tbody>
-                {history.map((r) => (
+                {list.rows.map((r) => (
                   <tr key={r.id}>
-                    <td>{r.attendance_date}</td>
-                    <td>
+                    <td data-label="Date">{r.attendance_date}</td>
+                    <td data-label="Learner">
                       <div className="fw-semibold">{r.learner_name}</div>
                       <div className="text-muted small">{r.learner_code}</div>
                     </td>
-                    <td>{r.batch_name}</td>
-                    <td><StatusBadge status={r.status} /></td>
-                    <td className="text-muted small">{r.remarks || "-"}</td>
-                    <td>
+                    <td data-label="Batch">{r.batch_name}</td>
+                    <td data-label="Status">
+                      <StatusBadge status={r.status} />
+                    </td>
+                    <td data-label="Remarks" className="text-muted small">
+                      {r.remarks || "-"}
+                    </td>
+                    <td data-label="Correct">
                       <button
+                        aria-label={"Correct " + r.learner_name + " on " + r.attendance_date}
                         type="button"
                         className="btn btn-sm btn-outline-primary"
                         onClick={() => {
+                          setErr("");
                           setCorrTarget(r);
                           setCorrStatus(r.status);
                           setCorrReason("");
@@ -270,34 +338,51 @@ export function AdminAttendancePage() {
         <div className="card">
           <div className="card-header d-flex flex-wrap gap-2 align-items-center">
             <select
+              aria-label="Mark batch"
               className="form-select w-auto"
               value={markBatchId}
               onChange={(e) => setMarkBatchId(e.target.value)}
             >
               {batches.map((b) => (
-                <option key={b.id} value={b.id}>{b.batch_name}</option>
+                <option key={b.id} value={b.id}>
+                  {b.batch_name}
+                </option>
               ))}
             </select>
             <input
+              aria-label="Mark date"
               type="date"
               className="form-control w-auto"
               value={markDate}
               onChange={(e) => setMarkDate(e.target.value)}
             />
-            <button type="button" className="btn btn-primary ms-auto" onClick={submitMark}>
+            <button
+              type="button"
+              className="btn btn-primary ms-auto"
+              disabled={!sheet?.learners.length}
+              onClick={submitMark}
+            >
               Save Attendance
             </button>
           </div>
           <div className="card-body">
-            {msg && <div className="alert alert-success">{msg}</div>}
-            {err && <div className="alert alert-danger">{err}</div>}
+            {msg && (
+              <div role="status" className="alert alert-success">
+                {msg}
+              </div>
+            )}
+            {err && (
+              <div role="alert" className="alert alert-danger">
+                {err}
+              </div>
+            )}
             {sheet?.is_non_working_day && (
               <div className="alert alert-warning">
                 Note: {sheet.non_working_reason}. Admin manual override is permitted if required.
               </div>
             )}
             <div className="table-responsive">
-              <table className="table table-vcenter">
+              <table className="table adaptive table-vcenter">
                 <thead>
                   <tr>
                     <th>Learner ID</th>
@@ -309,10 +394,13 @@ export function AdminAttendancePage() {
                 <tbody>
                   {(sheet?.learners || []).map((l: any, idx: number) => (
                     <tr key={l.learner_id}>
-                      <td>{l.learner_code}</td>
-                      <td className="fw-semibold">{l.full_name}</td>
-                      <td>
+                      <td data-label="Learner ID">{l.learner_code}</td>
+                      <td data-label="Learner Name" className="fw-semibold">
+                        {l.full_name}
+                      </td>
+                      <td data-label="Status">
                         <select
+                          aria-label={"Status for " + l.full_name}
                           className="form-select form-select-sm w-auto"
                           value={l.status}
                           onChange={(e) => {
@@ -327,8 +415,9 @@ export function AdminAttendancePage() {
                           <option value="On Leave">On Leave</option>
                         </select>
                       </td>
-                      <td>
+                      <td data-label="Remarks">
                         <input
+                          aria-label={"Remarks for " + l.full_name}
                           type="text"
                           className="form-control form-control-sm"
                           value={l.remarks || ""}
@@ -350,8 +439,9 @@ export function AdminAttendancePage() {
 
       {tab === "audit" && (
         <div className="card">
+          {audit.controls}
           <div className="table-responsive">
-            <table className="table table-vcenter card-table">
+            <table className="table adaptive table-vcenter card-table">
               <thead>
                 <tr>
                   <th>Changed At</th>
@@ -364,17 +454,23 @@ export function AdminAttendancePage() {
                 </tr>
               </thead>
               <tbody>
-                {auditLogs.map((log) => (
+                {audit.rows.map((log) => (
                   <tr key={log.id}>
-                    <td className="small text-muted">{log.changed_at.slice(0, 16).replace("T", " ")}</td>
-                    <td>{log.attendance_date}</td>
-                    <td>{log.learner_name} ({log.learner_code})</td>
-                    <td>{log.batch_name}</td>
-                    <td>
+                    <td data-label="Changed At" className="small text-muted">
+                      {log.changed_at.slice(0, 16).replace("T", " ")}
+                    </td>
+                    <td data-label="Date">{log.attendance_date}</td>
+                    <td data-label="Learner">
+                      {log.learner_name} ({log.learner_code})
+                    </td>
+                    <td data-label="Batch">{log.batch_name}</td>
+                    <td data-label="Old → New">
                       <StatusBadge status={log.old_status || "-"} /> → <StatusBadge status={log.new_status} />
                     </td>
-                    <td className="small">{log.reason}</td>
-                    <td>{log.changed_by}</td>
+                    <td data-label="Reason" className="small">
+                      {log.reason}
+                    </td>
+                    <td data-label="By">{log.changed_by}</td>
                   </tr>
                 ))}
               </tbody>
@@ -384,17 +480,34 @@ export function AdminAttendancePage() {
       )}
 
       {corrTarget && (
-        <div className="modal-backdrop-custom">
+        <Dialog label="Correct Attendance" close={() => setCorrTarget(null)}>
           <div className="modal-dialog-custom card shadow-lg">
             <div className="card-header">
               <h3 className="card-title">Correct Attendance — {corrTarget.learner_name}</h3>
-              <button type="button" className="btn-close" onClick={() => setCorrTarget(null)} />
+              <button
+                type="button"
+                aria-label="Close"
+                className="btn-close ms-auto"
+                onClick={() => setCorrTarget(null)}
+              />
             </div>
             <form onSubmit={submitCorrection}>
+              {err && (
+                <div role="alert" className="alert alert-danger">
+                  {err}
+                </div>
+              )}
               <div className="card-body">
                 <div className="mb-3">
-                  <label className="form-label">New Status</label>
-                  <select className="form-select" value={corrStatus} onChange={(e) => setCorrStatus(e.target.value)}>
+                  <label htmlFor="AdminAttendancePage-0" className="form-label">
+                    New Status
+                  </label>
+                  <select
+                    id="AdminAttendancePage-0"
+                    className="form-select"
+                    value={corrStatus}
+                    onChange={(e) => setCorrStatus(e.target.value)}
+                  >
                     <option value="Present">Present</option>
                     <option value="Late">Late</option>
                     <option value="Absent">Absent</option>
@@ -402,8 +515,11 @@ export function AdminAttendancePage() {
                   </select>
                 </div>
                 <div className="mb-3">
-                  <label className="form-label">Correction Reason (Logged in Audit Trail)</label>
+                  <label htmlFor="AdminAttendancePage-1" className="form-label">
+                    Correction Reason (Logged in Audit Trail)
+                  </label>
                   <textarea
+                    id="AdminAttendancePage-1"
                     className="form-control"
                     rows={3}
                     value={corrReason}
@@ -414,22 +530,31 @@ export function AdminAttendancePage() {
                 </div>
               </div>
               <div className="card-footer d-flex justify-content-end gap-2">
-                <button type="button" className="btn btn-secondary" onClick={() => setCorrTarget(null)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Save Correction</button>
+                <button type="button" className="btn btn-secondary" onClick={() => setCorrTarget(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Save Correction
+                </button>
               </div>
             </form>
           </div>
-        </div>
+        </Dialog>
       )}
 
       {importOpen && (
-        <div className="modal-backdrop-custom">
+        <Dialog label="Import Attendance Sheet" close={() => setImportOpen(false)}>
           <div className="modal-dialog-custom card shadow-lg">
             <div className="card-header">
               <h3 className="card-title">Import Attendance Sheet</h3>
-              <button type="button" className="btn-close" onClick={() => setImportOpen(false)} />
+              <button
+                type="button"
+                aria-label="Close"
+                className="btn-close ms-auto"
+                onClick={() => setImportOpen(false)}
+              />
             </div>
-            <form onSubmit={handleImport}>
+            <form onSubmit={(e) => handleImport(e).catch(reportError)}>
               <div className="card-body">
                 <p className="text-muted small">
                   Upload an existing attendance <code>.xlsx</code> or <code>.csv</code> sheet with columns:
@@ -438,11 +563,16 @@ export function AdminAttendancePage() {
                 <button
                   type="button"
                   className="btn btn-sm btn-outline-primary mb-3"
-                  onClick={() => downloadFile("/api/attendance/import-template", "attendance_import_template.xlsx")}
+                  onClick={() =>
+                    downloadFile("/api/attendance/import-template", "attendance_import_template.xlsx").catch(
+                      reportError,
+                    )
+                  }
                 >
                   <IconDownload size={15} className="me-1" /> Download Template (.xlsx)
                 </button>
                 <input
+                  aria-label=" upload file"
                   type="file"
                   accept=".xlsx,.csv"
                   className="form-control"
@@ -451,22 +581,30 @@ export function AdminAttendancePage() {
                 />
                 {importResult && (
                   <div className="alert alert-info mt-3 mb-0">
-                    <div>Imported: <strong>{importResult.imported}</strong> record(s)</div>
+                    <div>
+                      Imported: <strong>{importResult.imported}</strong> record(s)
+                    </div>
                     {importResult.errors?.length > 0 && (
                       <ul className="mb-0 mt-1 small">
-                        {importResult.errors.map((e: string, i: number) => <li key={i}>{e}</li>)}
+                        {importResult.errors.map((e: string, i: number) => (
+                          <li key={i}>{e}</li>
+                        ))}
                       </ul>
                     )}
                   </div>
                 )}
               </div>
               <div className="card-footer d-flex justify-content-end gap-2">
-                <button type="button" className="btn btn-secondary" onClick={() => setImportOpen(false)}>Close</button>
-                <button type="submit" className="btn btn-primary">Upload & Import</button>
+                <button type="button" className="btn btn-secondary" onClick={() => setImportOpen(false)}>
+                  Close
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Upload & Import
+                </button>
               </div>
             </form>
           </div>
-        </div>
+        </Dialog>
       )}
     </>
   );

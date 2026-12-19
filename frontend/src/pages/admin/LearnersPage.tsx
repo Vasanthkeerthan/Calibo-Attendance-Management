@@ -1,13 +1,9 @@
-import React, { useEffect, useState } from "react";
-import {
-  IconArrowsExchange,
-  IconDownload,
-  IconEdit,
-  IconPlus,
-  IconUpload,
-} from "@tabler/icons-react";
+import { IconArrowsExchange, IconDownload, IconEdit, IconPlus, IconUpload } from "@tabler/icons-react";
+import React, { useEffect, useRef, useState } from "react";
 import { apiRequest, downloadFile } from "../../api/client";
+import { Summary, useDebounced, useRecords } from "../../components/Records";
 import { StatusBadge } from "../../components/StatusBadge";
+import { Dialog, localDate, notify, reportError } from "../../components/Workspace";
 import type { Batch, Learner } from "../../types";
 
 export function LearnersPage() {
@@ -28,22 +24,25 @@ export function LearnersPage() {
     email: "",
     mobile: "",
     password: "",
-    joining_date: new Date().toISOString().slice(0, 10),
+    joining_date: localDate(),
     batch_id: "",
   });
   const [error, setError] = useState("");
 
+  const loadId = useRef(0);
   const load = async () => {
+    const version = ++loadId.current;
     const [lrns, bs] = await Promise.all([
       apiRequest<Learner[]>(`/api/learners${filterBatch ? `?batch_id=${filterBatch}` : ""}`),
       apiRequest<Batch[]>("/api/batches"),
     ]);
+    if (version !== loadId.current) return;
     setLearners(lrns);
     setBatches(bs);
   };
 
   useEffect(() => {
-    load();
+    load().catch(reportError);
   }, [filterBatch]);
 
   const openCreate = () => {
@@ -53,7 +52,7 @@ export function LearnersPage() {
       email: "",
       mobile: "",
       password: "",
-      joining_date: new Date().toISOString().slice(0, 10),
+      joining_date: localDate(),
       batch_id: batches[0]?.id?.toString() || "",
     });
     setError("");
@@ -98,7 +97,8 @@ export function LearnersPage() {
         });
       }
       setModalOpen(false);
-      load();
+      notify("Changes saved");
+      load().catch(reportError);
     } catch (err: any) {
       setError(err.message);
     }
@@ -122,7 +122,8 @@ export function LearnersPage() {
         body: JSON.stringify({ batch_id: Number(targetBatchId) }),
       });
       setTransferModal(null);
-      load();
+      notify("Learner transferred");
+      load().catch(reportError);
     } catch (err: any) {
       setError(err.message);
     }
@@ -134,7 +135,7 @@ export function LearnersPage() {
       method: "PUT",
       body: JSON.stringify({ status: next }),
     });
-    load();
+    load().catch(reportError);
   };
 
   const handleImport = async (e: React.FormEvent) => {
@@ -144,16 +145,18 @@ export function LearnersPage() {
     fd.append("file", importFile);
     const res = await apiRequest("/api/learners/import", { method: "POST", body: fd });
     setImportResult(res);
-    load();
+    load().catch(reportError);
   };
 
+  const term = useDebounced(search);
   const filtered = learners.filter(
     (l) =>
-      l.full_name.toLowerCase().includes(search.toLowerCase()) ||
-      l.learner_code.toLowerCase().includes(search.toLowerCase()) ||
-      l.email.toLowerCase().includes(search.toLowerCase())
+      l.full_name.toLowerCase().includes(term.toLowerCase()) ||
+      l.learner_code.toLowerCase().includes(term.toLowerCase()) ||
+      l.email.toLowerCase().includes(term.toLowerCase()),
   );
 
+  const list = useRecords(filtered, "learners");
   return (
     <>
       <div className="page-header mb-3">
@@ -163,6 +166,7 @@ export function LearnersPage() {
           </div>
           <div className="col-auto ms-auto d-flex flex-wrap gap-2">
             <input
+              aria-label="Search"
               type="text"
               className="form-control w-auto"
               placeholder="Search learners..."
@@ -170,6 +174,7 @@ export function LearnersPage() {
               onChange={(e) => setSearch(e.target.value)}
             />
             <select
+              aria-label="Filter batch"
               className="form-select w-auto"
               value={filterBatch}
               onChange={(e) => setFilterBatch(e.target.value)}
@@ -199,8 +204,10 @@ export function LearnersPage() {
       </div>
 
       <div className="card">
+        <Summary items={learners} label="learners" />
+        {list.controls}
         <div className="table-responsive">
-          <table className="table table-vcenter card-table">
+          <table className="table adaptive table-vcenter card-table">
             <thead>
               <tr>
                 <th>Learner ID</th>
@@ -213,25 +220,32 @@ export function LearnersPage() {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((l) => (
+              {list.rows.map((l) => (
                 <tr key={l.id}>
-                  <td className="text-muted">{l.learner_code}</td>
-                  <td className="fw-semibold">{l.full_name}</td>
-                  <td>
+                  <td data-label="Learner ID" className="text-muted">
+                    {l.learner_code}
+                  </td>
+                  <td data-label="Full Name" className="fw-semibold">
+                    {l.full_name}
+                  </td>
+                  <td data-label="Email / Mobile">
                     <div>{l.email}</div>
                     <div className="text-muted small">{l.mobile}</div>
                   </td>
-                  <td>
+                  <td data-label="Batch & Course">
                     <div className="fw-medium">{l.batch_name || "Unassigned"}</div>
                     <div className="text-muted small">{l.course_name || "-"}</div>
                   </td>
-                  <td>{l.joining_date}</td>
-                  <td><StatusBadge status={l.status} /></td>
-                  <td>
+                  <td data-label="Joining Date">{l.joining_date}</td>
+                  <td data-label="Status">
+                    <StatusBadge status={l.status} />
+                  </td>
+                  <td data-label="Actions">
                     <div className="btn-list flex-nowrap">
                       <button
                         type="button"
                         className="btn btn-sm btn-outline-primary"
+                        aria-label={"Edit " + l.full_name}
                         onClick={() => openEdit(l)}
                         title="Edit Learner"
                       >
@@ -240,7 +254,7 @@ export function LearnersPage() {
                       <button
                         type="button"
                         className="btn btn-sm btn-outline-info"
-                        onClick={() => openTransfer(l)}
+                        onClick={() => openTransfer(l).catch(reportError)}
                         title="Transfer Batch"
                       >
                         <IconArrowsExchange size={15} className="me-1" /> Transfer
@@ -248,7 +262,7 @@ export function LearnersPage() {
                       <button
                         type="button"
                         className="btn btn-sm btn-outline-secondary"
-                        onClick={() => toggleStatus(l)}
+                        onClick={() => toggleStatus(l).catch(reportError)}
                       >
                         {l.status === "Active" ? "Deactivate" : "Activate"}
                       </button>
@@ -263,18 +277,30 @@ export function LearnersPage() {
 
       {/* Create/Edit Modal */}
       {modalOpen && (
-        <div className="modal-backdrop-custom">
+        <Dialog label="Learners" close={() => setModalOpen(false)}>
           <div className="modal-dialog-custom card shadow-lg">
             <div className="card-header">
               <h3 className="card-title">{editing ? "Update Learner" : "Register Learner"}</h3>
-              <button type="button" className="btn-close" onClick={() => setModalOpen(false)} />
+              <button
+                type="button"
+                aria-label="Close"
+                className="btn-close ms-auto"
+                onClick={() => setModalOpen(false)}
+              />
             </div>
             <form onSubmit={saveLearner}>
               <div className="card-body">
-                {error && <div className="alert alert-danger">{error}</div>}
+                {error && (
+                  <div role="alert" className="alert alert-danger">
+                    {error}
+                  </div>
+                )}
                 <div className="mb-3">
-                  <label className="form-label">Full Name</label>
+                  <label htmlFor="LearnersPage-0" className="form-label">
+                    Full Name
+                  </label>
                   <input
+                    id="LearnersPage-0"
                     type="text"
                     className="form-control"
                     value={form.full_name}
@@ -283,8 +309,11 @@ export function LearnersPage() {
                   />
                 </div>
                 <div className="mb-3">
-                  <label className="form-label">Email</label>
+                  <label htmlFor="LearnersPage-1" className="form-label">
+                    Email
+                  </label>
                   <input
+                    id="LearnersPage-1"
                     type="email"
                     className="form-control"
                     value={form.email}
@@ -294,8 +323,11 @@ export function LearnersPage() {
                 </div>
                 <div className="row">
                   <div className="col-md-6 mb-3">
-                    <label className="form-label">Mobile</label>
+                    <label htmlFor="LearnersPage-2" className="form-label">
+                      Mobile
+                    </label>
                     <input
+                      id="LearnersPage-2"
                       type="text"
                       className="form-control"
                       value={form.mobile}
@@ -304,8 +336,11 @@ export function LearnersPage() {
                     />
                   </div>
                   <div className="col-md-6 mb-3">
-                    <label className="form-label">Joining Date</label>
+                    <label htmlFor="LearnersPage-3" className="form-label">
+                      Joining Date
+                    </label>
                     <input
+                      id="LearnersPage-3"
                       type="date"
                       className="form-control"
                       value={form.joining_date}
@@ -317,8 +352,11 @@ export function LearnersPage() {
                 {!editing && (
                   <div className="row">
                     <div className="col-md-6 mb-3">
-                      <label className="form-label">Initial Password</label>
+                      <label htmlFor="LearnersPage-4" className="form-label">
+                        Initial Password
+                      </label>
                       <input
+                        id="LearnersPage-4"
                         type="password"
                         className="form-control"
                         value={form.password}
@@ -328,8 +366,11 @@ export function LearnersPage() {
                       />
                     </div>
                     <div className="col-md-6 mb-3">
-                      <label className="form-label">Assign Batch</label>
+                      <label htmlFor="LearnersPage-5" className="form-label">
+                        Assign Batch
+                      </label>
                       <select
+                        id="LearnersPage-5"
                         className="form-select"
                         value={form.batch_id}
                         onChange={(e) => setForm({ ...form, batch_id: e.target.value })}
@@ -355,26 +396,38 @@ export function LearnersPage() {
               </div>
             </form>
           </div>
-        </div>
+        </Dialog>
       )}
 
       {/* Transfer Batch Modal */}
       {transferModal && (
-        <div className="modal-backdrop-custom">
+        <Dialog label="Transfer Batch" close={() => setTransferModal(null)}>
           <div className="modal-dialog-custom card shadow-lg">
             <div className="card-header">
               <h3 className="card-title">Transfer Batch — {transferModal.full_name}</h3>
-              <button type="button" className="btn-close" onClick={() => setTransferModal(null)} />
+              <button
+                type="button"
+                aria-label="Close"
+                className="btn-close ms-auto"
+                onClick={() => setTransferModal(null)}
+              />
             </div>
             <form onSubmit={handleTransfer}>
               <div className="card-body">
-                {error && <div className="alert alert-danger">{error}</div>}
+                {error && (
+                  <div role="alert" className="alert alert-danger">
+                    {error}
+                  </div>
+                )}
                 <div className="alert alert-info small">
                   Historical attendance records from previous batches are automatically preserved.
                 </div>
                 <div className="mb-3">
-                  <label className="form-label">Target Batch</label>
+                  <label htmlFor="LearnersPage-6" className="form-label">
+                    Target Batch
+                  </label>
                   <select
+                    id="LearnersPage-6"
                     className="form-select"
                     value={targetBatchId}
                     onChange={(e) => setTargetBatchId(e.target.value)}
@@ -392,7 +445,7 @@ export function LearnersPage() {
                 </div>
 
                 <h4 className="mt-4">Batch Assignment History</h4>
-                <table className="table table-sm">
+                <table className="table adaptive table-sm">
                   <thead>
                     <tr>
                       <th>Batch</th>
@@ -404,10 +457,10 @@ export function LearnersPage() {
                   <tbody>
                     {transferHistory.map((h) => (
                       <tr key={h.id}>
-                        <td>{h.batch_name}</td>
-                        <td>{h.assigned_date}</td>
-                        <td>{h.end_date || "-"}</td>
-                        <td>
+                        <td data-label="Batch">{h.batch_name}</td>
+                        <td data-label="Assigned">{h.assigned_date}</td>
+                        <td data-label="Ended">{h.end_date || "-"}</td>
+                        <td data-label="Status">
                           <StatusBadge status={h.is_active ? "Active" : "Completed"} />
                         </td>
                       </tr>
@@ -425,18 +478,23 @@ export function LearnersPage() {
               </div>
             </form>
           </div>
-        </div>
+        </Dialog>
       )}
 
       {/* Bulk Import Modal */}
       {importModalOpen && (
-        <div className="modal-backdrop-custom">
+        <Dialog label="Import Learners (Excel / CSV)" close={() => setImportModalOpen(false)}>
           <div className="modal-dialog-custom card shadow-lg">
             <div className="card-header">
               <h3 className="card-title">Import Learners (Excel / CSV)</h3>
-              <button type="button" className="btn-close" onClick={() => setImportModalOpen(false)} />
+              <button
+                type="button"
+                aria-label="Close"
+                className="btn-close ms-auto"
+                onClick={() => setImportModalOpen(false)}
+              />
             </div>
-            <form onSubmit={handleImport}>
+            <form onSubmit={(e) => handleImport(e).catch(reportError)}>
               <div className="card-body">
                 <p className="text-muted small">
                   Upload an <code>.xlsx</code> or <code>.csv</code> file using our template columns:
@@ -445,11 +503,16 @@ export function LearnersPage() {
                 <button
                   type="button"
                   className="btn btn-sm btn-outline-primary mb-3"
-                  onClick={() => downloadFile("/api/learners/import-template", "learner_import_template.xlsx")}
+                  onClick={() =>
+                    downloadFile("/api/learners/import-template", "learner_import_template.xlsx").catch(
+                      reportError,
+                    )
+                  }
                 >
                   <IconDownload size={15} className="me-1" /> Download Template (.xlsx)
                 </button>
                 <input
+                  aria-label=" upload file"
                   type="file"
                   accept=".xlsx,.csv"
                   className="form-control"
@@ -458,7 +521,9 @@ export function LearnersPage() {
                 />
                 {importResult && (
                   <div className="alert alert-info mt-3 mb-0">
-                    <div>Created: <strong>{importResult.created}</strong> learner(s)</div>
+                    <div>
+                      Created: <strong>{importResult.created}</strong> learner(s)
+                    </div>
                     {importResult.errors?.length > 0 && (
                       <ul className="mb-0 mt-1 small">
                         {importResult.errors.map((err: string, i: number) => (
@@ -479,7 +544,7 @@ export function LearnersPage() {
               </div>
             </form>
           </div>
-        </div>
+        </Dialog>
       )}
     </>
   );

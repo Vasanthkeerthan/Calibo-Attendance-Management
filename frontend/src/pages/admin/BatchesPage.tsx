@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from "react";
 import { IconEdit, IconPlus, IconUsers } from "@tabler/icons-react";
+import React, { useEffect, useState } from "react";
 import { apiRequest } from "../../api/client";
+import { Summary, useDebounced, useRecords } from "../../components/Records";
 import { StatusBadge } from "../../components/StatusBadge";
+import { Dialog, notify, reportError } from "../../components/Workspace";
 import type { Batch } from "../../types";
 
 export function BatchesPage() {
@@ -25,7 +27,7 @@ export function BatchesPage() {
   };
 
   useEffect(() => {
-    load();
+    load().catch(reportError);
   }, []);
 
   const openCreate = () => {
@@ -64,7 +66,8 @@ export function BatchesPage() {
         });
       }
       setModalOpen(false);
-      load();
+      notify("Changes saved");
+      load().catch(reportError);
     } catch (err: any) {
       setError(err.message);
     }
@@ -76,7 +79,7 @@ export function BatchesPage() {
       method: "PUT",
       body: JSON.stringify({ status: next }),
     });
-    load();
+    load().catch(reportError);
   };
 
   const viewLearners = async (b: Batch) => {
@@ -84,13 +87,15 @@ export function BatchesPage() {
     setLearnersModal({ batch: b, learners });
   };
 
+  const term = useDebounced(search);
   const filtered = batches.filter(
     (b) =>
-      b.batch_name.toLowerCase().includes(search.toLowerCase()) ||
-      b.course_name.toLowerCase().includes(search.toLowerCase()) ||
-      b.batch_code.toLowerCase().includes(search.toLowerCase())
+      b.batch_name.toLowerCase().includes(term.toLowerCase()) ||
+      b.course_name.toLowerCase().includes(term.toLowerCase()) ||
+      b.batch_code.toLowerCase().includes(term.toLowerCase()),
   );
 
+  const list = useRecords(filtered, "batches");
   return (
     <>
       <div className="page-header mb-3">
@@ -100,6 +105,7 @@ export function BatchesPage() {
           </div>
           <div className="col-auto ms-auto d-flex gap-2">
             <input
+              aria-label="Search"
               type="text"
               className="form-control"
               placeholder="Search batches..."
@@ -114,8 +120,10 @@ export function BatchesPage() {
       </div>
 
       <div className="card">
+        <Summary items={batches} label="batches" />
+        {list.controls}
         <div className="table-responsive">
-          <table className="table table-vcenter card-table">
+          <table className="table adaptive table-vcenter card-table">
             <thead>
               <tr>
                 <th>Batch ID</th>
@@ -129,39 +137,48 @@ export function BatchesPage() {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((b) => (
+              {list.rows.map((b) => (
                 <tr key={b.id}>
-                  <td className="text-muted">{b.batch_code}</td>
-                  <td className="fw-semibold">{b.batch_name}</td>
-                  <td>{b.course_name}</td>
-                  <td className="small">
+                  <td data-label="Batch ID" className="text-muted">
+                    {b.batch_code}
+                  </td>
+                  <td data-label="Batch Name" className="fw-semibold">
+                    {b.batch_name}
+                  </td>
+                  <td data-label="Course Name">{b.course_name}</td>
+                  <td data-label="Duration" className="small">
                     {b.start_date} → {b.end_date}
                   </td>
-                  <td>
-                    {b.trainers.length === 0
-                      ? <span className="text-muted">Unassigned</span>
-                      : b.trainers.map((t) => (
-                          <span key={t.id} className="badge bg-indigo-lt text-indigo me-1">
-                            {t.full_name}
-                          </span>
-                        ))}
+                  <td data-label="Assigned Trainer(s)">
+                    {b.trainers.length === 0 ? (
+                      <span className="text-muted">Unassigned</span>
+                    ) : (
+                      b.trainers.map((t) => (
+                        <span key={t.id} className="badge bg-indigo-lt text-indigo me-1">
+                          {t.full_name}
+                        </span>
+                      ))
+                    )}
                   </td>
-                  <td>
+                  <td data-label="Learners">
                     <button
                       type="button"
                       className="btn btn-sm btn-outline-secondary"
-                      onClick={() => viewLearners(b)}
+                      onClick={() => viewLearners(b).catch(reportError)}
                     >
                       <IconUsers size={15} className="me-1" />
                       {b.learner_count}
                     </button>
                   </td>
-                  <td><StatusBadge status={b.status} /></td>
-                  <td>
+                  <td data-label="Status">
+                    <StatusBadge status={b.status} />
+                  </td>
+                  <td data-label="Actions">
                     <div className="btn-list flex-nowrap">
                       <button
                         type="button"
                         className="btn btn-sm btn-outline-primary"
+                        aria-label={"Edit " + b.batch_name}
                         onClick={() => openEdit(b)}
                       >
                         <IconEdit size={15} />
@@ -169,7 +186,7 @@ export function BatchesPage() {
                       <button
                         type="button"
                         className="btn btn-sm btn-outline-secondary"
-                        onClick={() => toggleStatus(b)}
+                        onClick={() => toggleStatus(b).catch(reportError)}
                       >
                         {b.status === "Active" ? "Deactivate" : "Activate"}
                       </button>
@@ -183,18 +200,30 @@ export function BatchesPage() {
       </div>
 
       {modalOpen && (
-        <div className="modal-backdrop-custom">
+        <Dialog label="Batches" close={() => setModalOpen(false)}>
           <div className="modal-dialog-custom card shadow-lg">
             <div className="card-header">
               <h3 className="card-title">{editing ? "Update Batch" : "Create New Batch"}</h3>
-              <button type="button" className="btn-close" onClick={() => setModalOpen(false)} />
+              <button
+                type="button"
+                aria-label="Close"
+                className="btn-close ms-auto"
+                onClick={() => setModalOpen(false)}
+              />
             </div>
             <form onSubmit={saveBatch}>
               <div className="card-body">
-                {error && <div className="alert alert-danger">{error}</div>}
+                {error && (
+                  <div role="alert" className="alert alert-danger">
+                    {error}
+                  </div>
+                )}
                 <div className="mb-3">
-                  <label className="form-label">Batch Name</label>
+                  <label htmlFor="BatchesPage-0" className="form-label">
+                    Batch Name
+                  </label>
                   <input
+                    id="BatchesPage-0"
                     type="text"
                     className="form-control"
                     placeholder="e.g. DIET Path-1 Batch-1"
@@ -204,8 +233,11 @@ export function BatchesPage() {
                   />
                 </div>
                 <div className="mb-3">
-                  <label className="form-label">Course Name</label>
+                  <label htmlFor="BatchesPage-1" className="form-label">
+                    Course Name
+                  </label>
                   <input
+                    id="BatchesPage-1"
                     type="text"
                     className="form-control"
                     value={form.course_name}
@@ -215,8 +247,11 @@ export function BatchesPage() {
                 </div>
                 <div className="row">
                   <div className="col-md-6 mb-3">
-                    <label className="form-label">Start Date</label>
+                    <label htmlFor="BatchesPage-2" className="form-label">
+                      Start Date
+                    </label>
                     <input
+                      id="BatchesPage-2"
                       type="date"
                       className="form-control"
                       value={form.start_date}
@@ -225,8 +260,11 @@ export function BatchesPage() {
                     />
                   </div>
                   <div className="col-md-6 mb-3">
-                    <label className="form-label">End Date</label>
+                    <label htmlFor="BatchesPage-3" className="form-label">
+                      End Date
+                    </label>
                     <input
+                      id="BatchesPage-3"
                       type="date"
                       className="form-control"
                       value={form.end_date}
@@ -236,8 +274,11 @@ export function BatchesPage() {
                   </div>
                 </div>
                 <div className="mb-3">
-                  <label className="form-label">Batch Status</label>
+                  <label htmlFor="BatchesPage-4" className="form-label">
+                    Batch Status
+                  </label>
                   <select
+                    id="BatchesPage-4"
                     className="form-select"
                     value={form.status}
                     onChange={(e) => setForm({ ...form, status: e.target.value as any })}
@@ -258,18 +299,23 @@ export function BatchesPage() {
               </div>
             </form>
           </div>
-        </div>
+        </Dialog>
       )}
 
       {learnersModal && (
-        <div className="modal-backdrop-custom">
+        <Dialog label="Learners in" close={() => setLearnersModal(null)}>
           <div className="modal-dialog-custom card shadow-lg">
             <div className="card-header">
               <h3 className="card-title">Learners in {learnersModal.batch.batch_name}</h3>
-              <button type="button" className="btn-close" onClick={() => setLearnersModal(null)} />
+              <button
+                type="button"
+                aria-label="Close"
+                className="btn-close ms-auto"
+                onClick={() => setLearnersModal(null)}
+              />
             </div>
             <div className="table-responsive">
-              <table className="table table-vcenter card-table">
+              <table className="table adaptive table-vcenter card-table">
                 <thead>
                   <tr>
                     <th>ID</th>
@@ -289,11 +335,13 @@ export function BatchesPage() {
                   ) : (
                     learnersModal.learners.map((l) => (
                       <tr key={l.id}>
-                        <td>{l.learner_code}</td>
-                        <td>{l.full_name}</td>
-                        <td>{l.email}</td>
-                        <td>{l.mobile}</td>
-                        <td><StatusBadge status={l.status} /></td>
+                        <td data-label="ID">{l.learner_code}</td>
+                        <td data-label="Name">{l.full_name}</td>
+                        <td data-label="Email">{l.email}</td>
+                        <td data-label="Mobile">{l.mobile}</td>
+                        <td data-label="Status">
+                          <StatusBadge status={l.status} />
+                        </td>
                       </tr>
                     ))
                   )}
@@ -301,7 +349,7 @@ export function BatchesPage() {
               </table>
             </div>
           </div>
-        </div>
+        </Dialog>
       )}
     </>
   );

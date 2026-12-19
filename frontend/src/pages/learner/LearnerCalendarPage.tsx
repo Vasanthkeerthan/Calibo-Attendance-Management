@@ -1,6 +1,16 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "../../api/client";
 import { StatusBadge } from "../../components/StatusBadge";
+import { Failure, Loading, usePreference } from "../../components/Workspace";
+const keys: Record<string, string> = {
+  Present: "P",
+  Absent: "A",
+  Late: "L",
+  "On Leave": "O",
+  Holiday: "H",
+  "Pending Leave": "PL",
+  Unmarked: "–",
+};
 
 export function LearnerCalendarPage() {
   const today = new Date();
@@ -8,8 +18,27 @@ export function LearnerCalendarPage() {
   const [year, setYear] = useState(today.getFullYear());
   const [data, setData] = useState<any>(null);
 
+  const [agenda, toggle] = usePreference("academy_agenda");
+  const [error, fail] = useState("");
   useEffect(() => {
-    apiRequest(`/api/attendance/my-calendar?month=${month}&year=${year}`).then(setData);
+    let active = true;
+    setData(null);
+    fail("");
+    if (year < 1000 || year > 9999) {
+      fail("Enter a four-digit year");
+      return;
+    }
+
+    apiRequest(`/api/attendance/my-calendar?month=${month}&year=${year}`)
+      .then((value) => {
+        if (active) setData(value);
+      })
+      .catch((e) => {
+        if (active) fail(e.message);
+      });
+    return () => {
+      active = false;
+    };
   }, [month, year]);
 
   const firstWeekday = data ? new Date(year, month - 1, 1).getDay() : 0; // 0=Sun
@@ -22,14 +51,20 @@ export function LearnerCalendarPage() {
             <h2 className="page-title">My Monthly Attendance Calendar</h2>
           </div>
           <div className="col-auto ms-auto d-flex gap-2">
-            <select className="form-select w-auto" value={month} onChange={(e) => setMonth(Number(e.target.value))}>
+            <select
+              aria-label="Month"
+              className="form-select w-auto"
+              value={month}
+              onChange={(e) => setMonth(Number(e.target.value))}
+            >
               {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
                 <option key={m} value={m}>
-                  {new Date(2026, m - 1, 1).toLocaleString("en-US", { month: "long" })}
+                  {new Date(year, m - 1, 1).toLocaleString("en-US", { month: "long" })}
                 </option>
               ))}
             </select>
             <input
+              aria-label="Year"
               type="number"
               className="form-control w-auto"
               value={year}
@@ -39,27 +74,64 @@ export function LearnerCalendarPage() {
         </div>
       </div>
 
-      {data && (
+      {error ? (
+        <Failure message={error} />
+      ) : !data ? (
+        <Loading />
+      ) : (
         <>
           {/* Summary Strip */}
+          {!data.days.some((day: { status: string }) =>
+            ["Present", "Absent", "Late", "On Leave"].includes(day.status),
+          ) && <p role="status">No attendance recorded this month.</p>}
           <div className="row row-cards mb-3">
-            <div className="col-sm-6 col-lg-2">
-              <div className="card card-sm"><div className="card-body"><div className="text-muted small">Attendance %</div><div className="h2 m-0 text-primary">{data.summary.attendance_percentage}%</div></div></div>
+            <div className="col-6 col-md-4 col-xl-2">
+              <div className="card card-sm">
+                <div className="card-body">
+                  <div className="text-muted small">Attendance %</div>
+                  <div className="h2 m-0 text-primary">{data.summary.attendance_percentage}%</div>
+                </div>
+              </div>
             </div>
-            <div className="col-sm-6 col-lg-2">
-              <div className="card card-sm"><div className="card-body"><div className="text-muted small">Countable Days</div><div className="h2 m-0">{data.summary.countable_working_days}</div></div></div>
+            <div className="col-6 col-md-4 col-xl-2">
+              <div className="card card-sm">
+                <div className="card-body">
+                  <div className="text-muted small">Countable Days</div>
+                  <div className="h2 m-0">{data.summary.countable_working_days}</div>
+                </div>
+              </div>
             </div>
-            <div className="col-sm-6 col-lg-2">
-              <div className="card card-sm"><div className="card-body"><div className="text-muted small">Present</div><div className="h2 m-0 text-green">{data.summary.present_days}</div></div></div>
+            <div className="col-6 col-md-4 col-xl-2">
+              <div className="card card-sm">
+                <div className="card-body">
+                  <div className="text-muted small">Present</div>
+                  <div className="h2 m-0 text-green">{data.summary.present_days}</div>
+                </div>
+              </div>
             </div>
-            <div className="col-sm-6 col-lg-2">
-              <div className="card card-sm"><div className="card-body"><div className="text-muted small">Late</div><div className="h2 m-0 text-yellow">{data.summary.late_days}</div></div></div>
+            <div className="col-6 col-md-4 col-xl-2">
+              <div className="card card-sm">
+                <div className="card-body">
+                  <div className="text-muted small">Late</div>
+                  <div className="h2 m-0 text-yellow">{data.summary.late_days}</div>
+                </div>
+              </div>
             </div>
-            <div className="col-sm-6 col-lg-2">
-              <div className="card card-sm"><div className="card-body"><div className="text-muted small">Absent</div><div className="h2 m-0 text-red">{data.summary.absent_days}</div></div></div>
+            <div className="col-6 col-md-4 col-xl-2">
+              <div className="card card-sm">
+                <div className="card-body">
+                  <div className="text-muted small">Absent</div>
+                  <div className="h2 m-0 text-red">{data.summary.absent_days}</div>
+                </div>
+              </div>
             </div>
-            <div className="col-sm-6 col-lg-2">
-              <div className="card card-sm"><div className="card-body"><div className="text-muted small">Approved Leave</div><div className="h2 m-0 text-blue">{data.summary.approved_leave_days}</div></div></div>
+            <div className="col-6 col-md-4 col-xl-2">
+              <div className="card card-sm">
+                <div className="card-body">
+                  <div className="text-muted small">Approved Leave</div>
+                  <div className="h2 m-0 text-blue">{data.summary.approved_leave_days}</div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -68,41 +140,81 @@ export function LearnerCalendarPage() {
               <h3 className="card-title m-0">
                 {new Date(year, month - 1, 1).toLocaleString("en-US", { month: "long", year: "numeric" })}
               </h3>
-              {/* Exact BRD §5.5 Color Legend */}
-              <div className="d-flex flex-wrap gap-3 small">
-                <span><span className="calendar-legend-dot bg-green me-1" /> Present</span>
-                <span><span className="calendar-legend-dot bg-red me-1" /> Absent</span>
-                <span><span className="calendar-legend-dot bg-yellow me-1" /> Late</span>
-                <span><span className="calendar-legend-dot bg-blue me-1" /> Approved Leave</span>
-                <span><span className="calendar-legend-dot bg-secondary me-1" /> Holiday / Non-working</span>
+              <div className="btn-group">
+                {["Month", "Agenda"].map((v, i) => (
+                  <button
+                    key={v}
+                    className={"btn " + (!!i === agenda ? "btn-primary" : "")}
+                    aria-pressed={!!i === agenda}
+                    onClick={() => {
+                      if (!!i !== agenda) toggle();
+                    }}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
+              <div className="d-flex flex-wrap gap-2 w-100">
+                {Object.entries(keys).map(([name, code]) => (
+                  <span key={name}>
+                    {code} <StatusBadge status={name} />
+                  </span>
+                ))}
               </div>
             </div>
-
             <div className="card-body">
-              <div className="calendar-grid mb-2 text-center fw-semibold text-muted small">
-                <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
-              </div>
-              <div className="calendar-grid">
-                {Array.from({ length: firstWeekday }).map((_, idx) => (
-                  <div key={`empty-${idx}`} className="calendar-cell-empty" />
-                ))}
-                {data.days.map((d: any) => (
-                  <div key={d.date} className={`calendar-cell status-${d.color}`}>
-                    <div className="d-flex justify-content-between align-items-center">
-                      <strong>{d.day}</strong>
-                      <span className="small text-muted d-none d-md-inline">{d.weekday}</span>
-                    </div>
-                    <div>
-                      <StatusBadge status={d.status} />
-                      {d.holiday_title && d.status === "Holiday" && (
-                        <div className="small text-muted text-truncate mt-1" title={d.holiday_title}>
-                          {d.holiday_title}
-                        </div>
-                      )}
-                    </div>
+              {agenda ? (
+                <ul className="list-group list-group-flush">
+                  {data.days.map((day: any) => (
+                    <li key={day.date} className="list-group-item d-flex flex-wrap gap-3">
+                      <time>
+                        {day.date} · {day.weekday}
+                      </time>
+                      <StatusBadge status={day.status} />
+                      {day.holiday_title} {day.remarks}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <>
+                  <div className="calendar-grid mb-2 text-center fw-semibold text-muted small">
+                    <div>Sun</div>
+                    <div>Mon</div>
+                    <div>Tue</div>
+                    <div>Wed</div>
+                    <div>Thu</div>
+                    <div>Fri</div>
+                    <div>Sat</div>
                   </div>
-                ))}
-              </div>
+                  <div className="calendar-grid">
+                    {Array.from({ length: firstWeekday }).map((_, idx) => (
+                      <div key={`empty-${idx}`} className="calendar-cell-empty" />
+                    ))}
+                    {data.days.map((d: any) => (
+                      <div
+                        role="img"
+                        aria-label={[d.date, d.status, d.holiday_title].join(" ")}
+                        key={d.date}
+                        className={`calendar-cell status-${d.color}`}
+                      >
+                        <div className="d-flex justify-content-between align-items-center">
+                          <strong>{d.day}</strong>
+                          <span className="small text-muted d-none d-md-inline">{d.weekday}</span>
+                        </div>
+                        <div>
+                          <span className="short-day">{keys[d.status]}</span>
+                          <StatusBadge status={d.status} />
+                          {d.holiday_title && d.status === "Holiday" && (
+                            <div className="small text-muted text-truncate mt-1" title={d.holiday_title}>
+                              {d.holiday_title}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </>

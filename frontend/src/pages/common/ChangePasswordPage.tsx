@@ -41,12 +41,23 @@ export function ChangePasswordPage() {
             <h3 className="card-title">Change Password</h3>
           </div>
           <div className="card-body">
-            {msg && <div className="alert alert-success">{msg}</div>}
-            {err && <div className="alert alert-danger">{err}</div>}
+            {msg && (
+              <div role="status" className="alert alert-success">
+                {msg}
+              </div>
+            )}
+            {err && (
+              <div role="alert" className="alert alert-danger">
+                {err}
+              </div>
+            )}
             <form onSubmit={handleSubmit}>
               <div className="mb-3">
-                <label className="form-label">Current Password</label>
+                <label htmlFor="ChangePasswordPage-0" className="form-label">
+                  Current Password
+                </label>
                 <input
+                  id="ChangePasswordPage-0"
                   type="password"
                   className="form-control"
                   value={currentPassword}
@@ -55,8 +66,11 @@ export function ChangePasswordPage() {
                 />
               </div>
               <div className="mb-3">
-                <label className="form-label">New Password</label>
+                <label htmlFor="ChangePasswordPage-1" className="form-label">
+                  New Password
+                </label>
                 <input
+                  id="ChangePasswordPage-1"
                   type="password"
                   className="form-control"
                   value={newPassword}
@@ -66,8 +80,11 @@ export function ChangePasswordPage() {
                 />
               </div>
               <div className="mb-3">
-                <label className="form-label">Confirm New Password</label>
+                <label htmlFor="ChangePasswordPage-2" className="form-label">
+                  Confirm New Password
+                </label>
                 <input
+                  id="ChangePasswordPage-2"
                   type="password"
                   className="form-control"
                   value={confirmPassword}

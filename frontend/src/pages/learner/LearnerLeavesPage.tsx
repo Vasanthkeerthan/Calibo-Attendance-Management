@@ -1,8 +1,10 @@
+import { IconEye, IconPaperclip, IconPlus, IconX } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { IconEye, IconPaperclip, IconPlus, IconX } from "@tabler/icons-react";
 import { apiRequest, downloadFile } from "../../api/client";
+import { useRecords } from "../../components/Records";
 import { StatusBadge } from "../../components/StatusBadge";
+import { Dialog, reportError, useConfirmation } from "../../components/Workspace";
 import type { LeaveItem } from "../../types";
 
 export function LearnerLeavesPage() {
@@ -15,17 +17,24 @@ export function LearnerLeavesPage() {
   };
 
   useEffect(() => {
-    load();
+    load().catch(reportError);
   }, []);
 
   const cancelLeave = async (id: number) => {
-    await apiRequest(`/api/leaves/${id}/cancel`, { method: "POST" });
-    setSelected(null);
-    load();
+    const leave = leaves.find((l) => l.id === id);
+    if (!leave) return;
+    ask("Cancel leave from " + leave.from_date + " to " + leave.to_date + "?", async () => {
+      await apiRequest(`/api/leaves/${id}/cancel`, { method: "POST" });
+      setSelected(null);
+      load().catch(reportError);
+    });
   };
 
+  const list = useRecords(leaves, "requests", (r) => [r.reason, r.from_date, r.status].join(" "));
+  const { ask, confirmation } = useConfirmation();
   return (
     <>
+      {confirmation}
       <div className="page-header mb-3">
         <div className="row align-items-center">
           <div className="col">
@@ -40,8 +49,9 @@ export function LearnerLeavesPage() {
       </div>
 
       <div className="card">
+        {list.controls}
         <div className="table-responsive">
-          <table className="table table-vcenter card-table">
+          <table className="table adaptive table-vcenter card-table">
             <thead>
               <tr>
                 <th>Submitted</th>
@@ -61,15 +71,25 @@ export function LearnerLeavesPage() {
                   </td>
                 </tr>
               ) : (
-                leaves.map((lv) => (
+                list.rows.map((lv) => (
                   <tr key={lv.id}>
-                    <td className="small text-muted">{lv.submitted_at.slice(0, 10)}</td>
-                    <td>{lv.leave_type}</td>
-                    <td className="small">{lv.from_date} → {lv.to_date}</td>
-                    <td className="small">{lv.reason}</td>
-                    <td><StatusBadge status={lv.status} /></td>
-                    <td className="small text-muted">{lv.latest_remarks || "-"}</td>
-                    <td>
+                    <td data-label="Submitted" className="small text-muted">
+                      {lv.submitted_at.slice(0, 10)}
+                    </td>
+                    <td data-label="Type">{lv.leave_type}</td>
+                    <td data-label="Dates" className="small">
+                      {lv.from_date} → {lv.to_date}
+                    </td>
+                    <td data-label="Reason" className="small">
+                      {lv.reason}
+                    </td>
+                    <td data-label="Status">
+                      <StatusBadge status={lv.status} />
+                    </td>
+                    <td data-label="Remarks" className="small text-muted">
+                      {lv.latest_remarks || "-"}
+                    </td>
+                    <td data-label="Actions">
                       <div className="btn-list flex-nowrap">
                         <button
                           type="button"
@@ -100,24 +120,45 @@ export function LearnerLeavesPage() {
       </div>
 
       {selected && (
-        <div className="modal-backdrop-custom">
+        <Dialog label="Leave Application Details" close={() => setSelected(null)}>
           <div className="modal-dialog-custom card shadow-lg">
             <div className="card-header">
               <h3 className="card-title">Leave Application Details</h3>
-              <button type="button" className="btn-close" onClick={() => setSelected(null)} />
+              <button
+                type="button"
+                aria-label="Close"
+                className="btn-close ms-auto"
+                onClick={() => setSelected(null)}
+              />
             </div>
             <div className="card-body">
-              <div className="mb-2"><strong>Status:</strong> <StatusBadge status={selected.status} /></div>
-              <div className="mb-2"><strong>Batch:</strong> {selected.batch_name}</div>
-              <div className="mb-2"><strong>Leave Type:</strong> {selected.leave_type}</div>
-              <div className="mb-2"><strong>Dates:</strong> {selected.from_date} → {selected.to_date}</div>
-              <div className="mb-2"><strong>Submitted On:</strong> {selected.submitted_at.slice(0, 16).replace("T", " ")}</div>
-              <div className="mb-3"><strong>Reason:</strong> {selected.reason}</div>
+              <div className="mb-2">
+                <strong>Status:</strong> <StatusBadge status={selected.status} />
+              </div>
+              <div className="mb-2">
+                <strong>Batch:</strong> {selected.batch_name}
+              </div>
+              <div className="mb-2">
+                <strong>Leave Type:</strong> {selected.leave_type}
+              </div>
+              <div className="mb-2">
+                <strong>Dates:</strong> {selected.from_date} → {selected.to_date}
+              </div>
+              <div className="mb-2">
+                <strong>Submitted On:</strong> {selected.submitted_at.slice(0, 16).replace("T", " ")}
+              </div>
+              <div className="mb-3">
+                <strong>Reason:</strong> {selected.reason}
+              </div>
               {selected.has_attachment && (
                 <button
                   type="button"
                   className="btn btn-sm btn-outline-primary mb-3"
-                  onClick={() => downloadFile(`/api/leaves/${selected.id}/attachment`, `leave_${selected.id}_doc`)}
+                  onClick={() =>
+                    downloadFile(`/api/leaves/${selected.id}/attachment`, `leave_${selected.id}_doc`).catch(
+                      reportError,
+                    )
+                  }
                 >
                   <IconPaperclip size={14} className="me-1" /> Download Supporting Document
                 </button>
@@ -131,7 +172,9 @@ export function LearnerLeavesPage() {
                       <li className="list-group-item" key={h.id}>
                         <div className="d-flex justify-content-between">
                           <strong>{h.action}</strong>
-                          <span className="text-muted small">{h.acted_at.slice(0, 16).replace("T", " ")}</span>
+                          <span className="text-muted small">
+                            {h.acted_at.slice(0, 16).replace("T", " ")}
+                          </span>
                         </div>
                         <div className="small text-muted">By: {h.acted_by}</div>
                         {h.remarks && <div className="small mt-1">{h.remarks}</div>}
@@ -152,7 +195,7 @@ export function LearnerLeavesPage() {
               </button>
             </div>
           </div>
-        </div>
+        </Dialog>
       )}
     </>
   );

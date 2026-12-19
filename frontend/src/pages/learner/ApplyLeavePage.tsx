@@ -1,11 +1,12 @@
+import { IconSend } from "@tabler/icons-react";
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { IconSend } from "@tabler/icons-react";
 import { apiRequest } from "../../api/client";
+import { localDate } from "../../components/Workspace";
 
 export function ApplyLeavePage() {
   const navigate = useNavigate();
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = localDate();
   const [leaveType, setLeaveType] = useState<"Full Day" | "Half Day">("Full Day");
   const [fromDate, setFromDate] = useState(todayStr);
   const [toDate, setToDate] = useState(todayStr);
@@ -17,6 +18,10 @@ export function ApplyLeavePage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    if (attachment && attachment.size > 5 * 1024 * 1024) {
+      setError("Choose a document up to 5 MB.");
+      return;
+    }
     setSubmitting(true);
     try {
       const fd = new FormData();
@@ -45,11 +50,17 @@ export function ApplyLeavePage() {
           </div>
           <form onSubmit={handleSubmit}>
             <div className="card-body">
-              {error && <div className="alert alert-danger">{error}</div>}
+              {error && (
+                <div role="alert" className="alert alert-danger">
+                  {error}
+                </div>
+              )}
 
               <div className="mb-3">
-                <label className="form-label">Leave Type</label>
-                <div className="form-selectgroup">
+                <div id="leave-type" className="form-label">
+                  Leave Type
+                </div>
+                <div role="radiogroup" aria-labelledby="leave-type" className="form-selectgroup">
                   {(["Full Day", "Half Day"] as const).map((t) => (
                     <label className="form-selectgroup-item" key={t}>
                       <input
@@ -67,8 +78,11 @@ export function ApplyLeavePage() {
 
               <div className="row">
                 <div className="col-md-6 mb-3">
-                  <label className="form-label">From Date</label>
+                  <label htmlFor="ApplyLeavePage-0" className="form-label">
+                    From Date
+                  </label>
                   <input
+                    id="ApplyLeavePage-0"
                     type="date"
                     className="form-control"
                     value={fromDate}
@@ -80,8 +94,11 @@ export function ApplyLeavePage() {
                   />
                 </div>
                 <div className="col-md-6 mb-3">
-                  <label className="form-label">To Date</label>
+                  <label htmlFor="ApplyLeavePage-1" className="form-label">
+                    To Date
+                  </label>
                   <input
+                    id="ApplyLeavePage-1"
                     type="date"
                     className="form-control"
                     value={toDate}
@@ -93,8 +110,11 @@ export function ApplyLeavePage() {
               </div>
 
               <div className="mb-3">
-                <label className="form-label">Reason for Leave</label>
+                <label htmlFor="ApplyLeavePage-2" className="form-label">
+                  Reason for Leave
+                </label>
                 <textarea
+                  id="ApplyLeavePage-2"
                   className="form-control"
                   rows={4}
                   placeholder="Provide a clear reason for your leave request..."
@@ -106,8 +126,11 @@ export function ApplyLeavePage() {
               </div>
 
               <div className="mb-3">
-                <label className="form-label">Supporting Document (Optional, max 5 MB)</label>
+                <label htmlFor="ApplyLeavePage-3" className="form-label">
+                  Supporting Document (Optional, max 5 MB)
+                </label>
                 <input
+                  id="ApplyLeavePage-3"
                   type="file"
                   className="form-control"
                   onChange={(e) => setAttachment(e.target.files?.[0] || null)}

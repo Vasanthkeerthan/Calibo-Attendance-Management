@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
-import { useAuth } from "../../context/AuthContext";
 import { StatusBadge } from "../../components/StatusBadge";
+import { useAuth } from "../../context/AuthContext";
 
 export function ProfilePage() {
   const { user } = useAuth();
@@ -17,7 +17,7 @@ export function ProfilePage() {
             </Link>
           </div>
           <div className="card-body">
-            <div className="d-flex align-items-center gap-3 mb-4">
+            <div className="identity d-flex align-items-center gap-3 mb-4">
               <span className="avatar avatar-lg bg-primary-lt fw-bold fs-2">
                 {user.full_name.slice(0, 2).toUpperCase()}
               </span>

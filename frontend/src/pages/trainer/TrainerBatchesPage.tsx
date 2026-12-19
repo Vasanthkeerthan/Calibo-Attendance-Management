@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
 import { IconUsers } from "@tabler/icons-react";
+import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../../api/client";
+import { useRecords } from "../../components/Records";
 import { StatusBadge } from "../../components/StatusBadge";
+import { reportError } from "../../components/Workspace";
 import type { Batch } from "../../types";
 
 export function TrainerBatchesPage() {
@@ -10,18 +12,25 @@ export function TrainerBatchesPage() {
   const [learners, setLearners] = useState<any[]>([]);
 
   useEffect(() => {
-    apiRequest<Batch[]>("/api/batches").then((bs) => {
-      setBatches(bs);
-      if (bs[0]) loadLearners(bs[0]);
-    });
+    apiRequest<Batch[]>("/api/batches")
+      .then((bs) => {
+        setBatches(bs);
+        if (bs[0]) loadLearners(bs[0]).catch(reportError);
+      })
+      .catch(reportError);
   }, []);
 
+  const loadLearnersId = useRef(0);
   const loadLearners = async (batch: Batch) => {
+    const version = ++loadLearnersId.current;
     setSelectedBatch(batch);
+    setLearners([]);
     const res = await apiRequest<any[]>(`/api/batches/${batch.id}/learners`);
+    if (version !== loadLearnersId.current) return;
     setLearners(res);
   };
 
+  const list = useRecords(learners, "learners", (r) => [r.full_name, r.learner_code, r.email].join(" "));
   return (
     <>
       <div className="page-header mb-3">
@@ -39,14 +48,14 @@ export function TrainerBatchesPage() {
                 <button
                   type="button"
                   key={b.id}
-                  onClick={() => loadLearners(b)}
+                  onClick={() => loadLearners(b).catch(reportError)}
                   className={`list-group-item list-group-item-action d-flex justify-content-between align-items-center ${
                     selectedBatch?.id === b.id ? "active" : ""
                   }`}
                 >
                   <div>
                     <div className="fw-semibold">{b.batch_name}</div>
-                    <div className={`small ${selectedBatch?.id === b.id ? "text-white-50" : "text-muted"}`}>
+                    <div className={`small ${selectedBatch?.id === b.id ? "text-muted" : "text-muted"}`}>
                       {b.course_name} • {b.start_date} → {b.end_date}
                     </div>
                   </div>
@@ -67,8 +76,9 @@ export function TrainerBatchesPage() {
                 {selectedBatch ? `Learners — ${selectedBatch.batch_name}` : "Batch Learners"}
               </h3>
             </div>
+            {list.controls}
             <div className="table-responsive">
-              <table className="table table-vcenter card-table">
+              <table className="table adaptive table-vcenter card-table">
                 <thead>
                   <tr>
                     <th>ID</th>
@@ -79,13 +89,17 @@ export function TrainerBatchesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {learners.map((l) => (
+                  {list.rows.map((l) => (
                     <tr key={l.id}>
-                      <td>{l.learner_code}</td>
-                      <td className="fw-semibold">{l.full_name}</td>
-                      <td>{l.email}</td>
-                      <td>{l.mobile}</td>
-                      <td><StatusBadge status={l.status} /></td>
+                      <td data-label="ID">{l.learner_code}</td>
+                      <td data-label="Name" className="fw-semibold">
+                        {l.full_name}
+                      </td>
+                      <td data-label="Email">{l.email}</td>
+                      <td data-label="Mobile">{l.mobile}</td>
+                      <td data-label="Status">
+                        <StatusBadge status={l.status} />
+                      </td>
                     </tr>
                   ))}
                 </tbody>

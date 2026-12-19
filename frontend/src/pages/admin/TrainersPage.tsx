@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from "react";
 import { IconEdit, IconPlus, IconUsersGroup } from "@tabler/icons-react";
+import React, { useEffect, useState } from "react";
 import { apiRequest } from "../../api/client";
+import { Summary, useRecords } from "../../components/Records";
 import { StatusBadge } from "../../components/StatusBadge";
+import { Dialog, notify, reportError } from "../../components/Workspace";
 import type { Batch, Trainer } from "../../types";
 
 export function TrainersPage() {
@@ -29,7 +31,7 @@ export function TrainersPage() {
   };
 
   useEffect(() => {
-    load();
+    load().catch(reportError);
   }, []);
 
   const openCreate = () => {
@@ -54,9 +56,7 @@ export function TrainersPage() {
   };
 
   const toggleBatchSelection = (bid: number) => {
-    setSelectedBatchIds((prev) =>
-      prev.includes(bid) ? prev.filter((id) => id !== bid) : [...prev, bid]
-    );
+    setSelectedBatchIds((prev) => (prev.includes(bid) ? prev.filter((id) => id !== bid) : [...prev, bid]));
   };
 
   const saveTrainer = async (e: React.FormEvent) => {
@@ -79,7 +79,8 @@ export function TrainersPage() {
         });
       }
       setModalOpen(false);
-      load();
+      notify("Changes saved");
+      load().catch(reportError);
     } catch (err: any) {
       setError(err.message);
     }
@@ -94,7 +95,8 @@ export function TrainersPage() {
         body: JSON.stringify({ batch_ids: selectedBatchIds }),
       });
       setAssignModal(null);
-      load();
+      notify("Batch assignments saved");
+      load().catch(reportError);
     } catch (err: any) {
       setError(err.message);
     }
@@ -106,9 +108,12 @@ export function TrainersPage() {
       method: "PUT",
       body: JSON.stringify({ status: next }),
     });
-    load();
+    load().catch(reportError);
   };
 
+  const list = useRecords(trainers, "trainers", (r) =>
+    [r.full_name, r.trainer_code, r.email, ...r.batches.map((b) => b.batch_name)].join(" "),
+  );
   return (
     <>
       <div className="page-header mb-3">
@@ -125,8 +130,10 @@ export function TrainersPage() {
       </div>
 
       <div className="card">
+        <Summary items={trainers} label="trainers" />
+        {list.controls}
         <div className="table-responsive">
-          <table className="table table-vcenter card-table">
+          <table className="table adaptive table-vcenter card-table">
             <thead>
               <tr>
                 <th>Trainer ID</th>
@@ -139,13 +146,17 @@ export function TrainersPage() {
               </tr>
             </thead>
             <tbody>
-              {trainers.map((t) => (
+              {list.rows.map((t) => (
                 <tr key={t.id}>
-                  <td className="text-muted">{t.trainer_code}</td>
-                  <td className="fw-semibold">{t.full_name}</td>
-                  <td>{t.email}</td>
-                  <td>{t.mobile}</td>
-                  <td>
+                  <td data-label="Trainer ID" className="text-muted">
+                    {t.trainer_code}
+                  </td>
+                  <td data-label="Full Name" className="fw-semibold">
+                    {t.full_name}
+                  </td>
+                  <td data-label="Email">{t.email}</td>
+                  <td data-label="Mobile">{t.mobile}</td>
+                  <td data-label="Assigned Batches">
                     {t.batches.length === 0 ? (
                       <span className="text-muted">None</span>
                     ) : (
@@ -156,12 +167,15 @@ export function TrainersPage() {
                       ))
                     )}
                   </td>
-                  <td><StatusBadge status={t.status} /></td>
-                  <td>
+                  <td data-label="Status">
+                    <StatusBadge status={t.status} />
+                  </td>
+                  <td data-label="Actions">
                     <div className="btn-list flex-nowrap">
                       <button
                         type="button"
                         className="btn btn-sm btn-outline-primary"
+                        aria-label={"Edit " + t.full_name}
                         onClick={() => openEdit(t)}
                         title="Edit Trainer"
                       >
@@ -178,7 +192,7 @@ export function TrainersPage() {
                       <button
                         type="button"
                         className="btn btn-sm btn-outline-secondary"
-                        onClick={() => toggleStatus(t)}
+                        onClick={() => toggleStatus(t).catch(reportError)}
                       >
                         {t.status === "Active" ? "Deactivate" : "Activate"}
                       </button>
@@ -192,18 +206,30 @@ export function TrainersPage() {
       </div>
 
       {modalOpen && (
-        <div className="modal-backdrop-custom">
+        <Dialog label="Trainers" close={() => setModalOpen(false)}>
           <div className="modal-dialog-custom card shadow-lg">
             <div className="card-header">
               <h3 className="card-title">{editing ? "Update Trainer" : "Add Trainer"}</h3>
-              <button type="button" className="btn-close" onClick={() => setModalOpen(false)} />
+              <button
+                type="button"
+                aria-label="Close"
+                className="btn-close ms-auto"
+                onClick={() => setModalOpen(false)}
+              />
             </div>
             <form onSubmit={saveTrainer}>
               <div className="card-body">
-                {error && <div className="alert alert-danger">{error}</div>}
+                {error && (
+                  <div role="alert" className="alert alert-danger">
+                    {error}
+                  </div>
+                )}
                 <div className="mb-3">
-                  <label className="form-label">Full Name</label>
+                  <label htmlFor="TrainersPage-0" className="form-label">
+                    Full Name
+                  </label>
                   <input
+                    id="TrainersPage-0"
                     type="text"
                     className="form-control"
                     value={form.full_name}
@@ -212,8 +238,11 @@ export function TrainersPage() {
                   />
                 </div>
                 <div className="mb-3">
-                  <label className="form-label">Email</label>
+                  <label htmlFor="TrainersPage-1" className="form-label">
+                    Email
+                  </label>
                   <input
+                    id="TrainersPage-1"
                     type="email"
                     className="form-control"
                     value={form.email}
@@ -222,8 +251,11 @@ export function TrainersPage() {
                   />
                 </div>
                 <div className="mb-3">
-                  <label className="form-label">Mobile Number</label>
+                  <label htmlFor="TrainersPage-2" className="form-label">
+                    Mobile Number
+                  </label>
                   <input
+                    id="TrainersPage-2"
                     type="text"
                     className="form-control"
                     value={form.mobile}
@@ -234,8 +266,11 @@ export function TrainersPage() {
                 {!editing && (
                   <>
                     <div className="mb-3">
-                      <label className="form-label">Initial Password</label>
+                      <label htmlFor="TrainersPage-3" className="form-label">
+                        Initial Password
+                      </label>
                       <input
+                        id="TrainersPage-3"
                         type="password"
                         className="form-control"
                         value={form.password}
@@ -273,18 +308,27 @@ export function TrainersPage() {
               </div>
             </form>
           </div>
-        </div>
+        </Dialog>
       )}
 
       {assignModal && (
-        <div className="modal-backdrop-custom">
+        <Dialog label="Assign Batches" close={() => setAssignModal(null)}>
           <div className="modal-dialog-custom card shadow-lg">
             <div className="card-header">
               <h3 className="card-title">Assign Batches — {assignModal.full_name}</h3>
-              <button type="button" className="btn-close" onClick={() => setAssignModal(null)} />
+              <button
+                type="button"
+                aria-label="Close"
+                className="btn-close ms-auto"
+                onClick={() => setAssignModal(null)}
+              />
             </div>
             <div className="card-body">
-              {error && <div className="alert alert-danger">{error}</div>}
+              {error && (
+                <div role="alert" className="alert alert-danger">
+                  {error}
+                </div>
+              )}
               <div className="list-group">
                 {batches.map((b) => (
                   <label className="list-group-item d-flex align-items-center gap-2" key={b.id}>
@@ -311,7 +355,7 @@ export function TrainersPage() {
               </button>
             </div>
           </div>
-        </div>
+        </Dialog>
       )}
     </>
   );

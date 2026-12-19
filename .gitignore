@@ -17,9 +17,9 @@ backend/uploads/*
 !backend/uploads/.gitkeep
 
 # Node / Frontend
-frontend/node_modules/
-frontend/dist/
-frontend/.vite/
+node_modules/
+dist/
+.vite/
 *.tsbuildinfo
 npm-debug.log*
 
@@ -28,3 +28,41 @@ npm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+/stitch-design/
+/ui-ux-reference/
+/phase3-local/
+
+# Local data, temporary access and developer tooling
+[Aa][Cc][Cc][Ee][Ss][Ss].[Tt][Xx][Tt]
+demo-private/
+demo-host
+demo-stop
+cloudflared.exe
+.cloudflared/
+*.env
+*.sqlite
+*.sqlite-*
+*.db-*
+*.sqlite3-*
+*.sql.gz
+*.dump
+*.log
+*.log.*
+*.err
+*.tmp
+*.pem
+*.key
+*.pfx
+.coverage
+.mypy_cache/
+.ruff_cache/
+coverage/
+playwright-report/
+test-results/
+screenshots/
+[Ss]creenshot*.png
+[Ss]creenshot*.jpg
+stitch-exports/
+stitch_exports/
+stitch*.zip

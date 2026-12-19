@@ -1,0 +1,183 @@
+.calibo-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  text-align: left;
+}
+.calibo-logo img {
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  object-fit: contain;
+  aspect-ratio: 1;
+}
+.calibo-logo--inverse {
+  color: white;
+}
+.calibo-logo--inverse img,
+[data-bs-theme="dark"] .calibo-logo--standard img {
+  background: white;
+  border-radius: 26%;
+  padding: 6px;
+  box-shadow:
+    0 3px 10px #02061729,
+    inset 0 -2px 0 #0f172a14;
+}
+.calibo-name {
+  font: 750 17px/1.25 var(--display);
+  letter-spacing: -0.035em;
+}
+.calibo-subtitle {
+  margin-top: 4px;
+  color: var(--muted);
+  font: 500 10.5px/1.35 var(--tblr-font-sans-serif);
+  letter-spacing: -0.01em;
+}
+.calibo-logo--inverse .calibo-subtitle {
+  color: #c3d1eb;
+}
+.rail .calibo-logo {
+  margin: 0 0 22px 6px;
+  white-space: nowrap;
+}
+.compact aside .calibo-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.access .calibo-logo {
+  gap: 15px;
+}
+.access .calibo-logo img {
+  padding: 8px;
+}
+.access .calibo-name {
+  font-size: clamp(20px, 1.8vw, 28px);
+}
+.access .calibo-subtitle {
+  font-size: 14px;
+}
+.command .calibo-logo,
+.report-brand {
+  display: none;
+}
+.skeleton-grid .calibo-logo {
+  justify-content: center;
+}
+#root > .skeleton-grid {
+  padding: 10vh 6vw;
+}
+@media (max-width: 1023px) {
+  .command .calibo-logo {
+    display: flex;
+  }
+}
+@media (max-width: 640px) {
+  .access section {
+    padding: 16px 64px 16px 16px;
+  }
+  .access .calibo-logo {
+    gap: 10px;
+  }
+  .access .calibo-logo img {
+    width: 44px;
+    height: 44px;
+    padding: 6px;
+  }
+  .access .calibo-name {
+    font-size: 17px;
+  }
+  .access .calibo-subtitle {
+    font-size: 11px;
+  }
+  .access .entry > .btn {
+    top: -59px;
+    right: 12px;
+  }
+}
+@media (max-width: 359px) {
+  .command button {
+    padding-inline: 7px;
+  }
+}
+@media print {
+  @page {
+    size: landscape;
+    margin: 12mm;
+  }
+  .workspace:has(.report-brand) {
+    padding: 0;
+    --ink: #0f172a;
+    --muted: #475569;
+    --edge: #d4dbe6;
+    --paper: white;
+    --canvas: white;
+    color: var(--ink);
+    background: white;
+  }
+  .workspace:has(.report-brand)
+    :is(
+      aside,
+      .command,
+      .dock,
+      .crumb,
+      .page-header,
+      .nav-tabs,
+      .feedback,
+      .plot button,
+      .plot details,
+      .card:has(.record-tools)
+    ) {
+    display: none !important;
+  }
+  main:has(.report-brand) {
+    padding: 0;
+    max-width: none;
+  }
+  .report-brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 2px solid #011e7d;
+    padding-bottom: 12px;
+    margin-bottom: 16px;
+  }
+  .report-brand .calibo-subtitle {
+    font-size: 12px;
+  }
+  .report-brand h1 {
+    font-size: 19px;
+    margin: 0 0 0 auto;
+  }
+  main:has(.report-brand) :is(.card, .table-responsive) {
+    overflow: visible;
+    box-shadow: none;
+    break-inside: auto;
+  }
+  main:has(.report-brand) .table {
+    font-size: 10px;
+  }
+  main:has(.report-brand) :is(td, th) {
+    padding: 6px;
+    white-space: normal;
+    font-size: 10px;
+  }
+  main:has(.report-brand) tr {
+    break-inside: avoid;
+  }
+  .report-filters .card-body {
+    padding: 8px;
+  }
+  .report-filters :is(input, select) {
+    appearance: none;
+    border: none;
+    background: white;
+    color: #0f172a;
+    min-height: 0;
+    padding: 0;
+  }
+}
