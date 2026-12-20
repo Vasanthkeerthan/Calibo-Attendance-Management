@@ -5,7 +5,9 @@ import {
   IconCalendarStats,
   IconChalkboard,
   IconChartBar,
+  IconBulb,
   IconChecklist,
+  IconFlame,
   IconDashboard,
   IconFileSpreadsheet,
   IconHistory,
@@ -98,6 +100,7 @@ export function Layout() {
           { label: "Attendance Management", to: "/admin/attendance", icon: <IconChecklist size={18} /> },
           { label: "Leave Management", to: "/admin/leaves", icon: <IconCalendarEvent size={18} /> },
           { label: "Reports & Analytics", to: "/admin/reports", icon: <IconChartBar size={18} /> },
+          { label: "Intelligence", to: "/admin/intelligence", icon: <IconBulb size={18} /> },
           { label: "Holidays & Settings", to: "/admin/settings", icon: <IconSettings size={18} /> },
         ]
       : user?.role === "trainer"
@@ -108,6 +111,7 @@ export function Layout() {
             { label: "Attendance History", to: "/trainer/history", icon: <IconHistory size={18} /> },
             { label: "Leave Requests", to: "/trainer/leaves", icon: <IconCalendarEvent size={18} /> },
             { label: "Batch Reports", to: "/trainer/reports", icon: <IconFileSpreadsheet size={18} /> },
+            { label: "Intelligence", to: "/trainer/intelligence", icon: <IconBulb size={18} /> },
           ]
         : [
             { label: "Learner Dashboard", to: "/learner", icon: <IconDashboard size={18} /> },
@@ -117,6 +121,7 @@ export function Layout() {
               icon: <IconCalendarStats size={18} />,
             },
             { label: "Apply for Leave", to: "/learner/apply-leave", icon: <IconCalendarEvent size={18} /> },
+            { label: "My Commitment", to: "/learner/commitment", icon: <IconFlame size={18} /> },
             { label: "My Leave Applications", to: "/learner/leaves", icon: <IconHistory size={18} /> },
           ];
 

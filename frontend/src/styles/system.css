@@ -1191,3 +1191,89 @@ html {
 [data-bs-theme="dark"] .plot .apexcharts-legend-text {
   color: #d4ddf1 !important;
 }
+
+/* === Calibo Intelligence 2.0 — Heatmap & Consistent Status Palette === */
+.heatmap-wrap {
+  width: 100%;
+}
+.heatmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.heatmap-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.hm-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  display: inline-block;
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.heatmap-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
+  gap: 6px;
+}
+.hm-cell {
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  padding: 5px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  font-size: 11px;
+  font-weight: 700;
+  transition: transform var(--fast), box-shadow var(--fast);
+}
+.hm-cell:hover,
+.hm-cell.selected {
+  transform: translateY(-2px);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.hm-daynum {
+  font-size: 10px;
+  opacity: 0.78;
+}
+.hm-code {
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.hm-pill {
+  border-radius: 8px;
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.tone-emerald { background: #dcfce7; color: #065f46; border-color: #86efac; }
+.tone-amber   { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+.tone-red     { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+.tone-blue    { background: #dbeafe; color: #1e40af; border-color: #93c5fd; }
+.tone-grey    { background: #e2e8f0; color: #475569; border-color: #cbd5e1; }
+.tone-neutral { background: var(--canvas); color: var(--muted); border-color: var(--edge); }
+.tone-azure   { background: #e0f2fe; color: #075985; border-color: #7dd3fc; }
+.tone-review  { background: #fae8ff; color: #6b21a8; border-color: #d8b4fe; }
+.tone-future,
+.tone-ineligible { background: transparent; color: var(--muted); opacity: 0.55; border-style: dashed; }
+
+[data-bs-theme="dark"] .tone-emerald { background: #064e3b; color: #a7f3d0; border-color: #059669; }
+[data-bs-theme="dark"] .tone-amber   { background: #78350f; color: #fde68a; border-color: #d97706; }
+[data-bs-theme="dark"] .tone-red     { background: #7f1d1d; color: #fecaca; border-color: #dc2626; }
+[data-bs-theme="dark"] .tone-blue    { background: #1e3a8a; color: #bfdbfe; border-color: #2563eb; }
+[data-bs-theme="dark"] .tone-grey    { background: #334155; color: #cbd5e1; border-color: #475569; }
+[data-bs-theme="dark"] .tone-azure   { background: #0c4a6e; color: #bae6fd; border-color: #0284c7; }
+[data-bs-theme="dark"] .tone-review  { background: #581c87; color: #f5d0fe; border-color: #9333ea; }
+
+.heatmap-inspector {
+  background: var(--canvas);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 12px 14px;
+}

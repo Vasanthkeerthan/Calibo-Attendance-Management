@@ -52,6 +52,15 @@ const LearnerLeavesPage = React.lazy(() =>
 const ReportsPage = React.lazy(() =>
   import("./pages/shared/ReportsPage").then((module) => ({ default: module.ReportsPage })),
 );
+const IntelligencePage = React.lazy(() =>
+  import("./pages/shared/IntelligencePage").then((module) => ({ default: module.IntelligencePage })),
+);
+const Learner360Page = React.lazy(() =>
+  import("./pages/shared/Learner360Page").then((module) => ({ default: module.Learner360Page })),
+);
+const CommitmentPage = React.lazy(() =>
+  import("./pages/learner/CommitmentPage").then((module) => ({ default: module.CommitmentPage })),
+);
 const MarkAttendancePage = React.lazy(() =>
   import("./pages/trainer/MarkAttendancePage").then((module) => ({ default: module.MarkAttendancePage })),
 );
@@ -163,6 +172,8 @@ export function App() {
                   </RequireAuth>
                 }
               />
+              <Route path="/admin/intelligence" element={<RequireAuth roles={["admin"]}><IntelligencePage /></RequireAuth>} />
+              <Route path="/admin/learners/:learnerId" element={<RequireAuth roles={["admin"]}><Learner360Page /></RequireAuth>} />
               <Route
                 path="/admin/settings"
                 element={
@@ -221,6 +232,8 @@ export function App() {
                   </RequireAuth>
                 }
               />
+              <Route path="/trainer/intelligence" element={<RequireAuth roles={["trainer"]}><IntelligencePage /></RequireAuth>} />
+              <Route path="/trainer/learners/:learnerId" element={<RequireAuth roles={["trainer"]}><Learner360Page /></RequireAuth>} />
 
               {/* Learner */}
               <Route
@@ -239,6 +252,8 @@ export function App() {
                   </RequireAuth>
                 }
               />
+              <Route path="/learner/commitment" element={<RequireAuth roles={["learner"]}><CommitmentPage /></RequireAuth>} />
+              <Route path="/learner/profile-360" element={<RequireAuth roles={["learner"]}><Learner360Page /></RequireAuth>} />
               <Route
                 path="/learner/apply-leave"
                 element={
