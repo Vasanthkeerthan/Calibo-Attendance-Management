@@ -66,3 +66,19 @@ screenshots/
 stitch-exports/
 stitch_exports/
 stitch*.zip
+
+# Private academy source documents and local database artifacts
+/docs/*.doc[xm]
+/docs/*.doc
+*[Bb][Rr][Dd]*.pdf
+*[Bb][Rr][Dd]*.docx
+mysql-data/
+mysql_data/
+*.ibd
+*.sql
+!/backend/migrations/baseline.sql
+!/docs/schema.sql
+*.sql.zip
+*.sql.bak
+*.sql.xz
+*.sql.zst

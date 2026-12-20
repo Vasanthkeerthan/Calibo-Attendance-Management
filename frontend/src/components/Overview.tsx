@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApexChart } from "./ApexChart";
 
-export function Hero({ title, rate, children }: { title: string; rate?: number; children: ReactNode }) {
+export function Hero({ title, rate, children }: { title: string; rate?: number | null; children: ReactNode }) {
   return (
     <section className="hero-card">
       <div className="eyebrow">
@@ -27,10 +27,10 @@ export function Hero({ title, rate, children }: { title: string; rate?: number; 
                 stroke="url(#ring)"
                 pathLength="100"
                 strokeDasharray="100"
-                strokeDashoffset={100 - Math.max(0, Math.min(100, rate))}
+                strokeDashoffset={100 - Math.max(0, Math.min(100, rate ?? 0))}
               />
             </svg>
-            <b>{rate.toFixed(2)}%</b>
+            <b>{rate == null ? "N/A" : rate.toFixed(2) + "%"}</b>
           </div>
         )}
         <div className="hero-details">{children}</div>
@@ -127,7 +127,7 @@ export function Tile({
     </article>
   );
 }
-export function BatchChart({ rows }: { rows: { batch_name: string; attendance_percentage: number }[] }) {
+export function BatchChart({ rows }: { rows: { batch_name: string; attendance_percentage: number | null }[] }) {
   return (
     <ApexChart
       type="bar"
@@ -136,13 +136,13 @@ export function BatchChart({ rows }: { rows: { batch_name: string; attendance_pe
         xaxis: {
           categories: rows.map((r) => r.batch_name),
           min: 0,
-          max: Math.max(100, ...rows.map((r) => r.attendance_percentage)),
+          max: 100,
         },
         plotOptions: { bar: { horizontal: true, borderRadius: 6, barHeight: "48%" } },
         colors: ["#635bec"],
         dataLabels: { enabled: false },
       }}
-      series={[{ name: "Attendance %", data: rows.map((r) => r.attendance_percentage) }]}
+      series={[{ name: "Provisional attendance %", data: rows.map((r) => r.attendance_percentage) }]}
     />
   );
 }

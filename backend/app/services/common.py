@@ -1,4 +1,6 @@
+from zoneinfo import ZoneInfo
 from datetime import date, datetime, timedelta, timezone
+from app.config import get_settings
 from typing import Protocol, Sequence
 from sqlalchemy.orm import Session
 
@@ -94,19 +96,14 @@ def get_holiday_dates(db: Session, start_date: date, end_date: date) -> set[date
     return {r[0] for r in rows}
 
 
-def is_non_working_day(day: date, holiday_dates: set[date]) -> bool:
-    """Sunday (weekday 6) or explicit academy holiday is a non-working day."""
-    return day.weekday() == 6 or day in holiday_dates
+def academy_today(now: datetime | None = None) -> date:
+    now = now or datetime.now(timezone.utc)
+    zone = ZoneInfo(get_settings().academy_timezone)
+    return now.astimezone(zone).date()
 
 
-def iter_working_days(start_date: date, end_date: date, holiday_dates: set[date]) -> list[date]:
-    days: list[date] = []
-    cur = start_date
-    while cur <= end_date:
-        if not is_non_working_day(cur, holiday_dates):
-            days.append(cur)
-        cur += timedelta(days=1)
-    return days
+def is_non_working_day(day: date, holiday_dates) -> bool:
+    return day.weekday() in get_settings().non_working_weekdays or day in holiday_dates
 
 
 class AttendanceStatus(Protocol):
@@ -118,43 +115,28 @@ def compute_attendance_summary(
     records: Sequence[AttendanceStatus],
     total_working_days: int,
 ) -> dict:
-    """
-    Compute attendance summary using the exact BRD Section 5.6 formula:
-    Attendance % = ((Present + Late) / (Total Working Days - Approved Leave Days)) * 100
-    """
-    present = sum(1 for r in records if r.status == "Present")
-    late = sum(1 for r in records if r.status == "Late")
-    absent = sum(1 for r in records if r.status == "Absent")
-    on_leave = sum(1 for r in records if r.status == "On Leave")
-
-    effective_working_days = max(total_working_days, present + late + absent + on_leave)
-    countable_working_days = max(0, effective_working_days - on_leave)
-    attended = present + late
-
-    if countable_working_days == 0:
-        percentage = 100.0 if attended > 0 else 0.0
-    else:
-        percentage = round((attended / countable_working_days) * 100, 2)
-
-    return {
-        "total_working_days": effective_working_days,
-        "countable_working_days": countable_working_days,
-        "present_days": present,
-        "late_days": late,
-        "absent_days": absent,
-        "approved_leave_days": on_leave,
-        "attendance_percentage": percentage,
-    }
+    """Compatibility for already resolved, eligible daily records only."""
+    from collections import Counter
+    from app.services.calculation import summarize
+    if len(records) > total_working_days:
+        raise ValueError("Records exceed eligible days")
+    counts = Counter(r.status for r in records)
+    counts["Unmarked"] += total_working_days - len(records)
+    return summarize(counts)
 
 
-def get_trainer_batch_ids(db: Session, trainer_id: int) -> list[int]:
+def trainer_starts(db: Session, trainer_id: int) -> dict[int, date]:
     rows = (
-        db.query(TrainerBatch.batch_id)
+        db.query(TrainerBatch.batch_id, TrainerBatch.assigned_at)
         .filter(TrainerBatch.trainer_id == trainer_id, TrainerBatch.is_active.is_(True),
                 TrainerBatch.assigned_at <= datetime.now(timezone.utc).replace(tzinfo=None))
         .all()
     )
-    return [r[0] for r in rows]
+    return {bid: timestamp.date() for bid, timestamp in rows}
+
+
+def get_trainer_batch_ids(db: Session, trainer_id: int) -> list[int]:
+    return list(trainer_starts(db, trainer_id))
 
 
 def get_learner_active_assignment(db: Session, learner_id: int) -> LearnerBatch | None:

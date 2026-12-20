@@ -195,7 +195,7 @@ export function MarkAttendancePage() {
                   <td>
                     {l.locked_by_leave ? (
                       <span className="badge bg-blue-lt text-blue p-2">
-                        <IconLock size={14} className="me-1" /> On Leave (Approved)
+                        <IconLock size={14} className="me-1" /> {l.half_day ? "Half day (weight unresolved)" : "On Leave (Approved)"}
                       </span>
                     ) : (
                       <div className="btn-group" role="group" aria-label={l.full_name}>

@@ -230,7 +230,8 @@ def test_attendance_excel_import_and_report_export(client: TestClient):
     wb = Workbook()
     ws = wb.active
     ws.append(["learner_code", "batch_name", "attendance_date", "status", "remarks"])
-    d_str = (date.today() - timedelta(days=2)).isoformat()
+    day = date.today() - timedelta(days=2)
+    d_str = (day - timedelta(days=int(day.weekday() == 6))).isoformat()
     ws.append(["LRN-001", "DIET Path-1 Batch-1", d_str, "Present", "Imported sheet"])
     buf = io.BytesIO()
     wb.save(buf)

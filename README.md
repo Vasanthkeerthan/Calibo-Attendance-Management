@@ -1,5 +1,9 @@
 # Calibo AI Academy — Attendance & Leave Management
 
+## Attendance calculations
+
+Install the updated backend requirements including tzdata. The API uses ACADEMY_TIMEZONE=Asia/Kolkata and NON_WORKING_WEEKDAYS=[6] as temporary defaults alongside the holiday table. Numeric pooled rates are provisional. Missing and pending records are separate from absences. N/A indicates no countable days or an unresolved calculation. Review [business rules](docs/BUSINESS_RULES.md), [open decisions](docs/ATTENDANCE_POLICY_CLARIFICATIONS.md), [calculation contract](docs/ATTENDANCE_CALCULATION_ENGINE.md) and [Increment 3 verification](docs/TEST_REPORT.md).
+
 Calibo AI Academy brings attendance, leave review and reporting into one workspace. Administrators manage academy records, trainers mark attendance for assigned batches, and learners track their own attendance and leave requests.
 
 **Project status** — The frontend redesign and Calibo branding are implemented. The BRD audit and isolated MySQL reliability checks are documented in [Increment 2](docs/INCREMENT_2_REPORT.md). Full compliance is pending.
@@ -12,7 +16,7 @@ Calibo AI Academy brings attendance, leave review and reporting into one workspa
 | Trainer | Review assigned batches, mark daily attendance, inspect history, review leave when authorized and generate reports. |
 | Learner | Check attendance totals and calendar entries, request leave with supporting documents, track decisions and cancel pending requests. |
 
-Attendance counts present and late days as attended. Approved leave is excluded from the working-day denominator. Pending requests do not reduce that denominator. Sundays and configured holidays are excluded.
+Attendance counts present and late days as attended. Approved full-day leave is excluded from the working-day denominator. Pending requests do not reduce that denominator. Configured weekly closures and academy holidays are excluded.
 
 ## Redesign and attribution
 
@@ -31,7 +35,7 @@ The original application and repository history are credited to T G S Sri Ram an
 These commands use Windows PowerShell. Install Git, Python 3.12, Node.js 22 with npm and MySQL 8. Use an isolated local development database and synthetic data only.
 
 ```powershell
-git clone https://github.com/Vasanthkeerthan/Calibo-Attendance-Management.git
+git clone --branch feature/academy-intelligence-v2 https://github.com/Vasanthkeerthan/Calibo-Attendance-Management.git
 Set-Location Calibo-Attendance-Management
 Set-Location backend
 py -3.12 -m venv .venv

@@ -6,32 +6,31 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import Attendance, LearnerBatch, TrainerBatch, User
-from app.services.common import get_trainer_batch_ids
+from app.services.common import academy_today, trainer_starts
 
 
 def batch_scope(db: Session, user: User, batch_id: int | None = None) -> list[int] | None:
     if user.role == "admin":
         return [batch_id] if batch_id is not None else None
+    return list(authorized_starts(db, user, batch_id))
+
+
+def authorized_starts(db, user, batch_id=None):
     if user.role != "trainer" or not user.trainer_profile:
         raise HTTPException(403, "Access denied")
-    allowed = get_trainer_batch_ids(db, user.trainer_profile.id)
-    if batch_id is not None:
-        if batch_id not in allowed:
-            raise HTTPException(403, "Access denied")
-        return [batch_id]
-    return allowed
+    starts = trainer_starts(db, user.trainer_profile.id)
+    if batch_id is None:
+        return starts
+    if batch_id not in starts:
+        raise HTTPException(403, "Access denied")
+    return {batch_id: starts[batch_id]}
 
 
 def assignment_start(db: Session, user: User, batch_id: int) -> date:
     """Temporary containment at day precision pending historical-access policy."""
-    batch_scope(db, user, batch_id)
     if user.role == "admin":
         return date.min
-    row = db.query(TrainerBatch).filter_by(trainer_id=user.trainer_profile.id,
-                                          batch_id=batch_id, is_active=True).first()
-    if not row or not row.assigned_at:
-        raise HTTPException(403, "Access denied")
-    return row.assigned_at.date()
+    return authorized_starts(db, user, batch_id)[batch_id]
 
 
 def current_memberships(db: Session, user: User, batch_id: int | None = None):
@@ -39,8 +38,8 @@ def current_memberships(db: Session, user: User, batch_id: int | None = None):
     query = db.query(LearnerBatch).filter(LearnerBatch.is_active.is_(True))
     if scope is not None:
         query = query.filter(
-            LearnerBatch.batch_id.in_(scope), LearnerBatch.assigned_date <= date.today(),
-            LearnerBatch.end_date.is_(None) | (LearnerBatch.end_date >= date.today()))
+            LearnerBatch.batch_id.in_(scope), LearnerBatch.assigned_date <= academy_today(),
+            LearnerBatch.end_date.is_(None) | (LearnerBatch.end_date >= academy_today()))
     return query
 
 

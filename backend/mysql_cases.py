@@ -31,7 +31,8 @@ from app.main import app
 from app.models import (Attendance, AttendanceAuditLog, Batch, Learner, LearnerBatch, LeaveApplication,
                         LeaveApproval, Notification, Trainer, TrainerBatch, User)
 from app.security import hash_password, user_token
-from app.services.common import compute_attendance_summary
+from app.services.common import academy_today, compute_attendance_summary
+from app.services.calculation import Period
 
 
 def test_connection():
@@ -80,9 +81,24 @@ def test_bench(name, size):
         for label, sql in queries.items():
             measure(conn, size, "indexed-" + label, sql)
 
+    probe = sa.create_engine(os.environ[name + "_API"])
+    with sa.orm.Session(probe) as db:
+        statements = []
+
+        @sa.event.listens_for(probe, "before_cursor_execute")
+        def count(*args):
+            statements.append(1)
+
+        start = perf_counter()
+        period = Period(db, User(role="admin"), date(2026, 1, 1), date(2026, 3, 1), today=date(2026, 3, 1))
+        assert len(period.rows()) == size and period.summary()["attendance_percentage"] == 100
+        assert len(statements) == 5
+        print("engine", size, len(statements), round((perf_counter()-start)*1000, 2))
+    probe.dispose()
 
 
-DAY = date.today() - timedelta(days=date.today().weekday() == 6)
+
+DAY = academy_today() - timedelta(days=academy_today().weekday() == 6)
 START = DAY - timedelta(days=45)
 
 
@@ -425,3 +441,31 @@ def test_duplicate_membership_remediation():
         migrate("OVERLAP")
     with sa.create_engine(os.environ["OVERLAP_DDL"]).connect() as conn:
         assert conn.exec_driver_sql("SELECT count(*) FROM learner_batches WHERE learner_id=1").scalar() == 2
+
+
+def test_mysql_calculation_and_files(academy, monkeypatch):
+    from calculation_checks import check_reports
+    check_reports(engine, monkeypatch)
+
+
+def test_sync_insert_and_half_day(academy):
+    for lid, kind in [(23, "Full Day"), (24, "Half Day")]:
+        with SessionLocal.begin() as db:
+            row = LeaveApplication(learner_id=lid, batch_id=1, leave_type=kind, reason="Fixture",
+                                   from_date=DAY, to_date=DAY)
+            db.add(row)
+            db.flush()
+            key = row.id
+        assert decide(academy[0], key).status_code == 200
+        assert decide(academy[0], key).status_code == 409
+        assert mark(academy[0], lid).status_code == 409
+        with SessionLocal() as db:
+            rows = db.query(Attendance).filter_by(learner_id=lid, attendance_date=DAY).all()
+            if kind == "Full Day":
+                assert len(rows) == 1 and rows[0].leave_application_id == key
+                log = db.query(AttendanceAuditLog).filter_by(attendance_id=rows[0].id).one()
+                assert log.old_status is None and log.new_status == "On Leave"
+            else:
+                assert not rows
+                s = Period(db, db.get(User, 1), DAY, DAY, learner_id=lid).summary()
+                assert s["half_days"] == 1 and s["attendance_percentage"] is None

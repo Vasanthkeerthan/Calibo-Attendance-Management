@@ -1,3 +1,4 @@
+import { CalculationNote } from "../../components/AttendanceRate";
 import { IconCalendarEvent, IconCheck, IconClock, IconUserOff } from "@tabler/icons-react";
 
 import { Link } from "react-router-dom";
@@ -35,9 +36,10 @@ export function LearnerDashboardPage() {
       </div>
 
       <div className="bento mb-4">
-        <Hero title="Current attendance" rate={summary.attendance_percentage}>
+        <Hero title="Overall attendance" rate={summary.attendance_percentage}>
+          <p><CalculationNote value={summary} /></p>
           <p>
-            <b>{summary.present_days + summary.late_days}</b> attended / {summary.countable_working_days}{" "}
+            <b>{summary.present_days + summary.late_days}</b> attended / {summary.countable_working_days ?? "N/A"}{" "}
             countable days
           </p>
           <p>{summary.total_working_days} working days</p>
@@ -115,7 +117,7 @@ export function LearnerDashboardPage() {
                     </tr>
                   ) : (
                     recent_history.map((r) => (
-                      <tr key={r.id}>
+                      <tr key={r.date}>
                         <td data-label="Date">{r.date}</td>
                         <td data-label="Status">
                           <StatusBadge status={r.status} />

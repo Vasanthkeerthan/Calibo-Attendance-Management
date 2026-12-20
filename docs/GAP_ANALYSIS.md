@@ -1,5 +1,9 @@
 # Academy compliance audit • 20 December 2026
 
+## Increment 3 disposition
+
+[Calculation evidence](INCREMENT_3_REPORT.md) supersedes prior attendance findings. Of 20 functions, 15 are partial and five implemented with incomplete verification. No entire function has full verification. Eligible dates and leave exclusions now reconcile across readers. Open issues include half days, pending and missing marks, effective calendars, trainer cutoffs, inactive history, aggregation approval and materialized exports. See [mentor decisions](ATTENDANCE_POLICY_CLARIFICATIONS.md). Earlier findings below are retained for comparison.
+
 ## Increment 2 disposition
 
 The [MySQL report](MYSQL_INTEGRATION_REPORT.md) supersedes earlier gaps on database testing, concurrent transitions, transfer collisions and audit coverage. Four functions remain incorrect (FR-03/15/16/18), eleven partial and five implemented without full verification. The principal remaining accuracy issue is inconsistent eligible learner-days across readers. Rehearse operational backup restoration and multi-batch load separately. No legacy data was inspected or silently repaired.

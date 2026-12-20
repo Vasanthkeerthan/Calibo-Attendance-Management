@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.services.access import assignment_start, batch_scope, scoped_records
 from app.services.transactions import lock_learners, require_interval
 from app.services.sheets import read_sheet
+from app.services.calculation import Period, dates, month_bounds
 from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.models import (
@@ -23,11 +24,10 @@ from app.models import (
 )
 from app.schemas import AttendanceCorrectionRequest, AttendanceMarkBatchRequest
 from app.services.common import (
-    compute_attendance_summary,
+    academy_today,
     get_holiday_dates,
     get_int_setting,
     is_non_working_day,
-    iter_working_days,
 )
 
 router = APIRouter(prefix="/api/attendance", tags=["Attendance"])
@@ -46,7 +46,11 @@ def _assert_batch_access(db: Session, user: User, batch_id: int) -> Batch:
 def _dated_roster(db: Session, day: date):
     return (db.query(Learner)
             .join(LearnerBatch, LearnerBatch.learner_id == Learner.id)
-            .filter(Learner.status == "Active", LearnerBatch.assigned_date <= day,
+            .filter(Learner.status == "Active", Learner.joining_date <= day,
+                    Learner.user.has(User.is_active.is_(True)),
+                    LearnerBatch.batch.has(Batch.start_date <= day),
+                    LearnerBatch.batch.has(Batch.end_date >= day),
+                    LearnerBatch.assigned_date <= day,
                     LearnerBatch.end_date.is_(None) | (LearnerBatch.end_date >= day)))
 
 
@@ -61,20 +65,10 @@ def get_attendance_sheet(
     if attendance_date < assignment_start(db, current_user, batch_id):
         raise HTTPException(403, "Access denied")
     holiday = db.query(Holiday).filter(Holiday.holiday_date == attendance_date).first()
-    is_sunday = attendance_date.weekday() == 6
+    is_closed = is_non_working_day(attendance_date, set())
 
-    learner_rows = (
-        db.query(Learner, LearnerBatch)
-        .join(LearnerBatch, LearnerBatch.learner_id == Learner.id)
-        .filter(
-            LearnerBatch.batch_id == batch_id,
-            Learner.status == "Active",
-            LearnerBatch.assigned_date <= attendance_date,
-            (LearnerBatch.end_date.is_(None)) | (LearnerBatch.end_date >= attendance_date),
-        )
-        .order_by(Learner.learner_code)
-        .all()
-    )
+    learner_rows = (_dated_roster(db, attendance_date).add_entity(LearnerBatch)
+                    .filter(LearnerBatch.batch_id == batch_id).order_by(Learner.learner_code).all())
 
     existing_records = {
         rec.learner_id: rec
@@ -96,8 +90,8 @@ def get_attendance_sheet(
     }
 
     window_days = get_int_setting(db, "trainer_correction_window_days", 3)
-    days_diff = (date.today() - attendance_date).days
-    trainer_within_window = 0 <= days_diff <= window_days or attendance_date == date.today()
+    days_diff = (academy_today() - attendance_date).days
+    trainer_within_window = 0 <= days_diff <= window_days or attendance_date == academy_today()
 
     items = []
     for lrn, _lb in learner_rows:
@@ -121,6 +115,7 @@ def get_attendance_sheet(
                 "remarks": existing.remarks if existing else ("Approved leave" if approved_leave else ""),
                 "already_marked": existing is not None,
                 "locked_by_leave": locked_by_leave,
+                "half_day": bool(approved_leave and approved_leave.leave_type == "Half Day"),
             }
         )
 
@@ -129,8 +124,8 @@ def get_attendance_sheet(
         "batch_name": batch.batch_name,
         "course_name": batch.course_name,
         "attendance_date": attendance_date.isoformat(),
-        "is_non_working_day": bool(holiday or is_sunday),
-        "non_working_reason": holiday.title if holiday else ("Sunday (Non-working day)" if is_sunday else None),
+        "is_non_working_day": bool(holiday or is_closed),
+        "non_working_reason": holiday.title if holiday else ("Configured non-working day" if is_closed else None),
         "trainer_within_window": trainer_within_window,
         "correction_window_days": window_days,
         "learners": items,
@@ -148,14 +143,14 @@ def mark_batch_attendance(
     if payload.attendance_date < assignment_start(db, current_user, payload.batch_id):
         raise HTTPException(403, "Access denied")
     holiday_dates = get_holiday_dates(db, payload.attendance_date, payload.attendance_date)
-    if current_user.role == "trainer" and is_non_working_day(payload.attendance_date, holiday_dates):
+    if payload.attendance_date > academy_today() or is_non_working_day(payload.attendance_date, holiday_dates):
         raise HTTPException(
             status_code=400,
-            detail="Cannot mark attendance on a holiday or Sunday",
+            detail="Choose an elapsed working day",
         )
 
     window_days = get_int_setting(db, "trainer_correction_window_days", 3)
-    days_diff = (date.today() - payload.attendance_date).days
+    days_diff = (academy_today() - payload.attendance_date).days
 
     ids = [item.learner_id for item in payload.records]
     if len(ids) != len(set(ids)):
@@ -196,6 +191,8 @@ def mark_batch_attendance(
 
         # Protect approved leave from casual trainer overwrite
         target_status = item.status
+        if approved_leave and approved_leave.leave_type == "Half Day":
+            raise HTTPException(409, "Half-day attendance requires policy review")
         if current_user.role == "trainer" and target_status == "On Leave" and not approved_leave:
             raise HTTPException(403, "Leave requires an authorized decision")
         if target_status == "On Leave" and not approved_leave:
@@ -215,6 +212,10 @@ def mark_batch_attendance(
                     status_code=403,
                     detail=f"Correction window ({window_days} days) has expired for {payload.attendance_date}",
                 )
+            if existing.leave_application_id and (not approved_leave or existing.leave_application_id != approved_leave.id):
+                raise HTTPException(409, "Leave link requires review")
+            if approved_leave:
+                existing.leave_application_id = approved_leave.id
             if existing.status != target_status:
                 old_status = existing.status
                 existing.status = target_status
@@ -267,20 +268,31 @@ def correct_attendance(
     db.refresh(rec, with_for_update=True)
     _assert_batch_access(db, current_user, rec.batch_id)
     require_interval(db, rec.learner_id, rec.batch_id, rec.attendance_date, rec.attendance_date)
+    approved = db.query(LeaveApplication).filter(
+        LeaveApplication.learner_id == rec.learner_id, LeaveApplication.batch_id == rec.batch_id,
+        LeaveApplication.status == "Approved", LeaveApplication.from_date <= rec.attendance_date,
+        LeaveApplication.to_date >= rec.attendance_date).first()
+    if rec.attendance_date > academy_today() or is_non_working_day(
+            rec.attendance_date, get_holiday_dates(db, rec.attendance_date, rec.attendance_date)):
+        raise HTTPException(409, "Choose an elapsed working day")
+    if approved and (approved.leave_type != "Full Day" or payload.status != "On Leave"):
+        raise HTTPException(409, "Approved leave requires explicit review")
     if rec.leave_application_id and payload.status != "On Leave":
         raise HTTPException(409, "Approved leave requires explicit review")
-    if payload.status == "On Leave" and not rec.leave_application_id:
+    if payload.status == "On Leave" and (not approved or rec.leave_application_id != approved.id):
         raise HTTPException(409, "Leave requires an approved request")
 
     if current_user.role == "trainer":
         window_days = get_int_setting(db, "trainer_correction_window_days", 3)
-        days_diff = (date.today() - rec.attendance_date).days
+        days_diff = (academy_today() - rec.attendance_date).days
         if days_diff < 0 or days_diff > window_days:
             raise HTTPException(
                 status_code=403,
                 detail=f"Trainer correction window ({window_days} days) has expired",
             )
 
+    if rec.status == payload.status and rec.remarks == payload.reason:
+        return {"message": "Attendance unchanged", "id": rec.id, "status": rec.status}
     old_status = rec.status
     rec.status = payload.status
     rec.remarks = payload.reason
@@ -396,7 +408,7 @@ def download_attendance_import_template(_: User = Depends(require_roles("admin",
     ws = wb.active
     ws.title = "Attendance"
     ws.append(["learner_code", "batch_name", "attendance_date", "status", "remarks"])
-    ws.append(["LRN-001", "DIET Path-1 Batch-1", date.today().isoformat(), "Present", ""])
+    ws.append(["LRN-001", "DIET Path-1 Batch-1", academy_today().isoformat(), "Present", ""])
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
@@ -459,9 +471,17 @@ async def import_attendance_sheet(
         seen.add(key)
         staged.append((idx, learner, batch, att_date, status_val, remarks))
 
+    holidays = get_holiday_dates(db, min(r[3] for r in staged), max(r[3] for r in staged))
     lock_learners(db, [entry[1].id for entry in staged])
     for idx, learner, batch, att_date, status_val, remarks in staged:
         require_interval(db, learner.id, batch.id, att_date, att_date)
+        if att_date > academy_today() or is_non_working_day(att_date, holidays):
+            raise HTTPException(409, f"Row {idx}: choose an elapsed working day")
+        if db.query(LeaveApplication.id).filter(
+                LeaveApplication.learner_id == learner.id, LeaveApplication.batch_id == batch.id,
+                LeaveApplication.status == "Approved", LeaveApplication.from_date <= att_date,
+                LeaveApplication.to_date >= att_date).first():
+            raise HTTPException(409, f"Row {idx}: approved leave is protected")
         if status_val == "On Leave":
             raise HTTPException(409, "Use the leave approval workflow")
         existing = (
@@ -476,7 +496,7 @@ async def import_attendance_sheet(
         if existing:
             if current_user.role == "trainer":
                 window = get_int_setting(db, "trainer_correction_window_days", 3)
-                if not 0 <= (date.today() - att_date).days <= window:
+                if not 0 <= (academy_today() - att_date).days <= window:
                     raise HTTPException(403, f"Row {idx}: outside the correction period")
             if existing.leave_application_id is not None:
                 raise HTTPException(403, f"Row {idx}: protected attendance")
@@ -521,85 +541,19 @@ def learner_monthly_calendar(
     if not learner:
         raise HTTPException(status_code=404, detail="Learner profile not found")
 
-    today = date.today()
-    m = month or today.month
-    y = year or today.year
-    last_day = calendar.monthrange(y, m)[1]
-    start_d = date(y, m, 1)
-    end_d = date(y, m, last_day)
-
-    holidays = {
-        h.holiday_date: h.title
-        for h in db.query(Holiday).filter(Holiday.holiday_date >= start_d, Holiday.holiday_date <= end_d).all()
-    }
-    records = (
-        db.query(Attendance)
-        .filter(
-            Attendance.learner_id == learner.id,
-            Attendance.attendance_date >= start_d,
-            Attendance.attendance_date <= end_d,
-        )
-        .all()
-    )
-    rec_map = {r.attendance_date: r for r in records}
-
-    pending_leaves = (
-        db.query(LeaveApplication)
-        .filter(
-            LeaveApplication.learner_id == learner.id,
-            LeaveApplication.status == "Pending",
-            LeaveApplication.from_date <= end_d,
-            LeaveApplication.to_date >= start_d,
-        )
-        .all()
-    )
-
+    today = academy_today()
+    m = month if month is not None else today.month
+    y = year if year is not None else today.year
+    start, end = month_bounds(m, y)
+    period = Period(db, current_user, start, end, learner_id=learner.id, today=today)
+    colors = {"Present": "green", "Late": "yellow", "Absent": "red", "On Leave": "blue",
+              "Holiday": "grey", "Pending Leave": "azure", "Half Day": "azure"}
     days = []
-    cur = start_d
-    while cur <= end_d:
-        rec = rec_map.get(cur)
-        is_holiday = cur.weekday() == 6 or cur in holidays
-        has_pending = any(pl.from_date <= cur <= pl.to_date for pl in pending_leaves)
-
-        if rec:
-            status_label = rec.status
-        elif is_holiday:
-            status_label = "Holiday"
-        elif has_pending:
-            status_label = "Pending Leave"
-        else:
-            status_label = "Unmarked"
-
-        color_map = {
-            "Present": "green",
-            "Absent": "red",
-            "Late": "yellow",
-            "On Leave": "blue",
-            "Holiday": "grey",
-            "Pending Leave": "azure",
-            "Unmarked": "light",
-        }
-        days.append(
-            {
-                "date": cur.isoformat(),
-                "day": cur.day,
-                "weekday": cur.strftime("%a"),
-                "status": status_label,
-                "color": color_map.get(status_label, "light"),
-                "holiday_title": holidays.get(cur) or ("Sunday" if cur.weekday() == 6 else None),
-                "remarks": rec.remarks if rec else None,
-            }
-        )
-        cur += timedelta(days=1)
-
-    holiday_set = set(holidays.keys())
-    effective_end = min(end_d, today) if (y == today.year and m == today.month) else (end_d if end_d < today else start_d - timedelta(days=1))
-    working_days = iter_working_days(start_d, effective_end, holiday_set) if effective_end >= start_d else []
-    summary = compute_attendance_summary(records, len(working_days))
-
-    return {
-        "month": m,
-        "year": y,
-        "summary": summary,
-        "days": days,
-    }
+    for day in dates(start, end):
+        label, remarks = period.days.get((learner.id, day), ("Future" if day > today else "Ineligible", None))
+        title = period.holidays.get(day)
+        if is_non_working_day(day, period.holidays):
+            label, title = "Holiday", title or "Configured non-working day"
+        days.append(dict(date=day.isoformat(), day=day.day, weekday=day.strftime("%a"),
+                         status=label, color=colors.get(label, "light"), holiday_title=title, remarks=remarks))
+    return dict(month=m, year=y, summary=period.summary(), days=days)

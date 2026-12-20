@@ -23,6 +23,7 @@ from app.models import (
 )
 from app.schemas import LeaveDecisionRequest
 from app.services.common import (
+    academy_today,
     create_notification,
     get_bool_setting,
     get_holiday_dates,
@@ -91,7 +92,7 @@ async def apply_for_leave(
         raise HTTPException(status_code=400, detail="Please enter a valid leave reason")
 
     allow_past = get_bool_setting(db, "allow_past_date_leave", False)
-    if not allow_past and from_date < date.today():
+    if not allow_past and from_date < academy_today():
         raise HTTPException(status_code=400, detail="Leave applications for past dates are disabled by Admin policy")
 
     if attachment and attachment.filename:
@@ -288,10 +289,10 @@ def decide_leave(
     )
 
     # Auto-update attendance records when Approved
-    if payload.action == "Approved":
+    if payload.action == "Approved" and la.leave_type == "Full Day":
         holidays = get_holiday_dates(db, la.from_date, la.to_date)
-        cur = la.from_date
-        while cur <= la.to_date:
+        for offset in range((la.to_date - la.from_date).days + 1):
+            cur = la.from_date + timedelta(days=offset)
             if not is_non_working_day(cur, holidays):
                 existing = (
                     db.query(Attendance)
@@ -311,18 +312,14 @@ def decide_leave(
                     existing.leave_application_id = la.id
                     existing.remarks = "Approved leave auto-synced"
                 else:
-                    db.add(
-                        Attendance(
-                            learner_id=la.learner_id,
-                            batch_id=la.batch_id,
-                            attendance_date=cur,
-                            status="On Leave",
-                            marked_by=current_user.id,
-                            leave_application_id=la.id,
-                            remarks="Approved leave auto-synced",
-                        )
+                    created = Attendance(
+                        learner_id=la.learner_id, batch_id=la.batch_id, attendance_date=cur,
+                        status="On Leave", marked_by=current_user.id, leave_application_id=la.id,
+                        remarks="Approved leave auto-synced",
                     )
-            cur += timedelta(days=1)
+                    db.add(AttendanceAuditLog(
+                        attendance=created, changed_by=current_user.id, old_status=None,
+                        new_status="On Leave", reason="Approved leave synchronization"))
 
     learner = db.query(Learner).filter(Learner.id == la.learner_id).first()
     if learner:

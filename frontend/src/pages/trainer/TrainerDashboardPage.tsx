@@ -1,3 +1,4 @@
+import { AttendanceRate, CalculationNote } from "../../components/AttendanceRate";
 import {
   IconCalendarEvent,
   IconChecklist,
@@ -39,7 +40,7 @@ export function TrainerDashboardPage() {
       </div>
 
       <div className="bento mb-4">
-        <Hero title="Assigned cohorts">
+        <Hero title="Assigned cohorts" rate={data.summary.attendance_percentage}>
           <Link to="/trainer/batches">
             <IconUsersGroup /> Assigned batches <b>{kpis.assigned_batches}</b>
           </Link>
@@ -50,7 +51,7 @@ export function TrainerDashboardPage() {
             {kpis.present_today + kpis.absent_today + kpis.approved_leaves_today === 0
               ? "No attendance recorded today."
               : "Today’s counts include recorded entries only."}{" "}
-            Check the correction window on each attendance sheet.
+            {data.today.missing} unmarked today. Pooled learner-days · <CalculationNote value={data.summary} />
           </p>
         </Hero>
         <Tile
@@ -110,7 +111,7 @@ export function TrainerDashboardPage() {
                       </td>
                       <td data-label="Learners">{b.learner_count}</td>
                       <td data-label="Attendance %" className="fw-bold">
-                        {b.attendance_percentage}%
+                        <AttendanceRate value={b} />
                       </td>
                       <td data-label="Status">
                         <StatusBadge status={b.status} />

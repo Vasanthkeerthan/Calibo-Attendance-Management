@@ -1,4 +1,3 @@
-from collections import defaultdict
 import io
 from datetime import date, timedelta
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -10,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.services.access import assignment_start, batch_scope, current_memberships, individual_assignment, scoped_records
 from app.services.transactions import lock_learners
 from app.services.sheets import read_sheet
+from app.services.calculation import Period, dates, report_bounds
 from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.models import (
@@ -37,15 +37,13 @@ from app.schemas import (
 )
 from app.security import hash_password
 from app.services.common import (
-    compute_attendance_summary,
+    academy_today,
     ensure_default_settings,
     read_settings,
     generate_code,
     get_bool_setting,
-    get_holiday_dates,
     get_learner_active_assignment,
     get_trainer_batch_ids,
-    iter_working_days,
 )
 
 router = APIRouter(tags=["Admin & Management"])
@@ -56,79 +54,36 @@ router = APIRouter(tags=["Admin & Management"])
 # ==============================================================================
 @router.get("/api/admin/dashboard")
 def admin_dashboard(
-    _: User = Depends(require_roles("admin")),
+    month: int | None = None, year: int | None = None, batch_id: int | None = None,
+    current_user: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
-    today = date.today()
+    today = academy_today()
     total_learners = db.query(Learner).filter(Learner.status == "Active").count()
     total_trainers = db.query(Trainer).filter(Trainer.status == "Active").count()
     active_batches = db.query(Batch).filter(Batch.status == "Active").count()
 
-    pending_leaves = db.query(LeaveApplication).filter(LeaveApplication.status == "Pending").count()
-
-    # Overall academy attendance % (last 30 days)
-    start_30 = today - timedelta(days=30)
-    holidays_30 = get_holiday_dates(db, start_30, today)
-    working_days_30 = iter_working_days(start_30, today, holidays_30)
-    records_30 = db.query(Attendance.batch_id, Attendance.attendance_date, Attendance.status).filter(
-        Attendance.attendance_date >= start_30, Attendance.attendance_date <= today).all()
-    by_day, by_batch = defaultdict(list), defaultdict(list)
-    for record in records_30:
-        by_day[record.attendance_date].append(record)
-        by_batch[record.batch_id].append(record)
-    present_today = sum(r.status in ("Present", "Late") for r in by_day[today])
-    absent_today = sum(r.status == "Absent" for r in by_day[today])
-    on_leave_today = sum(r.status == "On Leave" for r in by_day[today])
-
-    # Aggregate across active learners
-    total_working_slots = len(working_days_30) * max(total_learners, 1)
-    overall_summary = compute_attendance_summary(records_30, total_working_slots)
-
-    # Batch breakdown
-    batches = db.query(Batch).order_by(Batch.id).all()
-    batch_stats = []
-    counts = dict(db.query(LearnerBatch.batch_id, func.count()).filter(
-        LearnerBatch.is_active.is_(True)).group_by(LearnerBatch.batch_id).all())
-    for b in batches:
-        b_learners = counts.get(b.id, 0)
-        b_recs = by_batch[b.id]
-        b_days = len(iter_working_days(max(b.start_date, start_30), today, holidays_30)) * max(b_learners, 1)
-        b_sum = compute_attendance_summary(b_recs, b_days)
-        batch_stats.append(
-            {
-                "batch_id": b.id,
-                "batch_code": b.batch_code,
-                "batch_name": b.batch_name,
-                "course_name": b.course_name,
-                "status": b.status,
-                "learner_count": b_learners,
-                "attendance_percentage": b_sum["attendance_percentage"],
-            }
-        )
-
-    # Recorded dates in the last ten calendar days
-    trend = []
-    for offset in range(9, -1, -1):
-        d = today - timedelta(days=offset)
-        day_recs = by_day[d]
-        if not day_recs:
-            continue
-        trend.append(
-            {
-                "date": d.isoformat(),
-                "present": sum(1 for r in day_recs if r.status == "Present"),
-                "late": sum(1 for r in day_recs if r.status == "Late"),
-                "absent": sum(1 for r in day_recs if r.status == "Absent"),
-                "on_leave": sum(1 for r in day_recs if r.status == "On Leave"),
-            }
-        )
+    start, end = report_bounds(month, year, today)
+    period = Period(db, current_user, start, end, batch_id=batch_id, today=today)
+    overall_summary = period.summary(aggregate=True)
+    batch_stats = period.batches_summary()
+    current = period if start <= today <= end else Period(
+        db, current_user, today, today, batch_id=batch_id, today=today)
+    now = current.daily(today)
+    present_today, absent_today, on_leave_today = now["present"] + now["late"], now["absent"], now["on_leave"]
+    pending = db.query(LeaveApplication).filter(LeaveApplication.status == "Pending")
+    if batch_id is not None:
+        pending = pending.filter(LeaveApplication.batch_id == batch_id)
+    pending_leaves = pending.count()
+    trend = [period.daily(day) for day in dates(max(start, min(end, today) - timedelta(days=9)), min(end, today))
+             if period.by_date[day]]
 
     # Recent pending leaves
     recent_leaves_rows = (
         db.query(LeaveApplication, Learner, Batch)
         .join(Learner, LeaveApplication.learner_id == Learner.id)
         .join(Batch, LeaveApplication.batch_id == Batch.id)
-        .filter(LeaveApplication.status == "Pending")
+        .filter(LeaveApplication.status == "Pending", LeaveApplication.batch_id == batch_id if batch_id is not None else True)
         .order_by(LeaveApplication.submitted_at.desc())
         .limit(5)
         .all()
@@ -161,12 +116,15 @@ def admin_dashboard(
         },
         "batch_stats": batch_stats,
         "trend": trend,
+        "summary": overall_summary,
+        "today": now,
         "recent_pending_leaves": recent_pending_leaves,
     }
 
 
 @router.get("/api/trainer/dashboard")
 def trainer_dashboard(
+    month: int | None = None, year: int | None = None, batch_id: int | None = None,
     current_user: User = Depends(require_roles("trainer")),
     db: Session = Depends(get_db),
 ):
@@ -174,31 +132,15 @@ def trainer_dashboard(
     if not trainer:
         raise HTTPException(status_code=404, detail="Trainer profile not found")
 
-    batch_ids = get_trainer_batch_ids(db, trainer.id)
-    today = date.today()
-    start_30 = today - timedelta(days=30)
-    holidays_30 = get_holiday_dates(db, start_30, today)
-
-    assigned_batches = db.query(Batch).filter(Batch.id.in_(batch_ids)).all() if batch_ids else []
-    total_learners = (
-        db.query(LearnerBatch)
-        .filter(LearnerBatch.batch_id.in_(batch_ids), LearnerBatch.is_active.is_(True))
-        .count()
-        if batch_ids
-        else 0
-    )
-
-    today_records = (
-        db.query(Attendance)
-        .filter(Attendance.batch_id.in_(batch_ids), Attendance.attendance_date == today)
-        .all()
-        if batch_ids
-        else []
-    )
-    present_today = sum(1 for r in today_records if r.status in ("Present", "Late"))
-    absent_today = sum(1 for r in today_records if r.status == "Absent")
-    on_leave_today = sum(1 for r in today_records if r.status == "On Leave")
-
+    batch_ids = batch_scope(db, current_user, batch_id)
+    today = academy_today()
+    start, end = report_bounds(month, year, today)
+    period = Period(db, current_user, start, end, batch_id=batch_id, today=today)
+    current = period if start <= today <= end else Period(
+        db, current_user, today, today, batch_id=batch_id, today=today)
+    now = current.daily(today)
+    present_today, absent_today, on_leave_today = now["present"] + now["late"], now["absent"], now["on_leave"]
+    total_learners = current_memberships(db, current_user, batch_id).count()
     pending_leaves = (
         scoped_records(db.query(LeaveApplication), LeaveApplication, db, current_user)
         .filter(LeaveApplication.batch_id.in_(batch_ids), LeaveApplication.status == "Pending")
@@ -207,36 +149,12 @@ def trainer_dashboard(
         else 0
     )
 
-    batch_stats = []
-    for b in assigned_batches:
-        visible_from = max(start_30, assignment_start(db, current_user, b.id))
-        b_learners = db.query(LearnerBatch).filter(LearnerBatch.batch_id == b.id, LearnerBatch.is_active.is_(True)).count()
-        b_recs = (
-            db.query(Attendance)
-            .filter(
-                Attendance.batch_id == b.id,
-                Attendance.attendance_date >= visible_from,
-                Attendance.attendance_date <= today,
-            )
-            .all()
-        )
-        b_days = len(iter_working_days(max(b.start_date, visible_from), today, holidays_30)) * max(b_learners, 1)
-        b_sum = compute_attendance_summary(b_recs, b_days)
-        batch_stats.append(
-            {
-                "batch_id": b.id,
-                "batch_code": b.batch_code,
-                "batch_name": b.batch_name,
-                "course_name": b.course_name,
-                "status": b.status,
-                "learner_count": b_learners,
-                "attendance_percentage": b_sum["attendance_percentage"],
-            }
-        )
-
+    batch_stats = period.batches_summary()
     return {
+        "summary": period.summary(aggregate=True),
+        "today": now,
         "kpis": {
-            "assigned_batches": len(assigned_batches),
+            "assigned_batches": len(batch_ids),
             "total_learners": total_learners,
             "present_today": present_today,
             "absent_today": absent_today,
@@ -260,37 +178,16 @@ def learner_dashboard(
     active_lb = get_learner_active_assignment(db, learner.id)
     batch = db.query(Batch).filter(Batch.id == active_lb.batch_id).first() if active_lb else None
 
-    today = date.today()
-    start_date = batch.start_date if batch else learner.joining_date
-    end_date = min(today, batch.end_date) if batch else today
-    if end_date < start_date:
-        end_date = start_date
-
-    holidays = get_holiday_dates(db, start_date, end_date)
-    working_days = iter_working_days(start_date, end_date, holidays)
-
-    records = (
-        db.query(Attendance)
-        .filter(Attendance.learner_id == learner.id, Attendance.attendance_date <= today)
-        .order_by(Attendance.attendance_date.desc())
-        .all()
-    )
-    summary = compute_attendance_summary(records, len(working_days))
+    today = academy_today()
+    period = Period(db, current_user, learner.joining_date, today, learner_id=learner.id, today=today)
+    summary = period.summary()
     pending_leaves = (
         db.query(LeaveApplication)
         .filter(LeaveApplication.learner_id == learner.id, LeaveApplication.status == "Pending")
         .count()
     )
 
-    recent_history = [
-        {
-            "id": r.id,
-            "date": r.attendance_date.isoformat(),
-            "status": r.status,
-            "remarks": r.remarks,
-        }
-        for r in records[:10]
-    ]
+    recent_history = [row for row in period.history if row["status"] not in ("Holiday", "Unmarked")][:10]
 
     return {
         "learner": {
@@ -736,10 +633,10 @@ def transfer_learner_batch(
     if not new_batch:
         raise HTTPException(status_code=404, detail="Target batch not found")
 
-    transfer_date = payload.assigned_date or date.today()
+    transfer_date = payload.assigned_date or academy_today()
     current_lb = get_learner_active_assignment(db, learner.id)
     # Temporary safety gate: no backdating, scheduling or movement of existing records.
-    if transfer_date != date.today() or not new_batch.start_date <= transfer_date <= new_batch.end_date:
+    if transfer_date != academy_today() or not new_batch.start_date <= transfer_date <= new_batch.end_date:
         raise HTTPException(409, "Transfer requires a current date in the target batch")
     if transfer_date < learner.joining_date or (current_lb and (
             current_lb.batch_id == new_batch.id or current_lb.assigned_date >= transfer_date)):
@@ -834,7 +731,7 @@ async def import_learners(
         email = row.get("email", "").lower()
         mobile = row.get("mobile", "") or "+91-0000000000"
         batch_name = row.get("batch_name", "")
-        joining_str = row.get("joining_date", "") or date.today().isoformat()
+        joining_str = row.get("joining_date", "") or academy_today().isoformat()
         password = row.get("password", "")
         if len(password) < 6 or len(password.encode()) > 72:
             errors.append(f"Row {idx}: supply a password of 6 or more characters and at most 72 bytes")
@@ -855,7 +752,7 @@ async def import_learners(
         try:
             j_date = date.fromisoformat(joining_str[:10])
         except ValueError:
-            j_date = date.today()
+            j_date = academy_today()
 
         username = email.split("@")[0]
         if db.query(User).filter(User.username == username).first():

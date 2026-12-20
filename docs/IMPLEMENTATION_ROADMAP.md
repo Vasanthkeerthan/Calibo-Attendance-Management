@@ -1,5 +1,9 @@
 # Implementation sequence for approval
 
+## Increment 3 approval gate
+
+The [shared engine](ATTENDANCE_CALCULATION_ENGINE.md) and report parity checks address the original calculation work. Further work is paused for review. Recommended Increment 4 after approval would apply signed calendar and leave decisions, validate authorized historical access after transfers and extend multi-batch performance and export tests. Keep unresolved results explicit until approval. Dashboard redesign and intelligence work remain outside this increment.
+
 ## Increment 2 disposition
 
 Order 2 and the database integrity portions of order 3 are complete in the isolated lab. See [Increment 2 results](INCREMENT_2_REPORT.md). Next approval should cover remaining attendance and leave write rules and eligible-day semantics. Confirm half days, pending and missing marks, zero denominators, transfer ownership, historical staff visibility and academy timezone before resolving policy-dependent calculations. Keep risk thresholds and intelligence work deferred.

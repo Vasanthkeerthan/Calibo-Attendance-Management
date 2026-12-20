@@ -1,3 +1,4 @@
+import { CalculationNote } from "../../components/AttendanceRate";
 import {
   IconCalendarEvent,
   IconChalkboard,
@@ -42,7 +43,7 @@ export function AdminDashboardPage() {
       </div>
       <div className="bento">
         <Hero title="Academy attendance" rate={kpis.overall_attendance_percentage}>
-          <p>30 days ago through today</p>
+          <p>Pooled learner-days · <CalculationNote value={data.summary} /></p>
           <Link to="/admin/learners">
             <IconUsers /> Total learners <b>{kpis.total_learners}</b>
           </Link>
@@ -86,7 +87,7 @@ export function AdminDashboardPage() {
         {kpis.present_today + kpis.absent_today + kpis.on_leave_today === 0
           ? "No attendance recorded today."
           : "Today's totals include recorded entries only."}{" "}
-        Sparklines show recent recorded days.
+        {data.today.missing} unmarked today. Batch rates pool learner-days and are provisional.
       </p>
       <div className="row row-cards mb-4">
         <div className="col-xl-6">

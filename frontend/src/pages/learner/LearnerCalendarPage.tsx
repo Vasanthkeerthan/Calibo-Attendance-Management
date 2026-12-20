@@ -1,8 +1,13 @@
+import { AttendanceRate, CalculationNote } from "../../components/AttendanceRate";
 import { useEffect, useState } from "react";
 import { apiRequest } from "../../api/client";
 import { StatusBadge } from "../../components/StatusBadge";
 import { Failure, Loading, usePreference } from "../../components/Workspace";
 const keys: Record<string, string> = {
+  Future: "F",
+  Ineligible: "N/A",
+  "Half Day": "HD",
+  Review: "!",
   Present: "P",
   Absent: "A",
   Late: "L",
@@ -80,7 +85,7 @@ export function LearnerCalendarPage() {
         <Loading />
       ) : (
         <>
-          {/* Summary Strip */}
+          <p><CalculationNote value={data.summary} /></p>
           {!data.days.some((day: { status: string }) =>
             ["Present", "Absent", "Late", "On Leave"].includes(day.status),
           ) && <p role="status">No attendance recorded this month.</p>}
@@ -89,7 +94,7 @@ export function LearnerCalendarPage() {
               <div className="card card-sm">
                 <div className="card-body">
                   <div className="text-muted small">Attendance %</div>
-                  <div className="h2 m-0 text-primary">{data.summary.attendance_percentage}%</div>
+                  <div className="h2 m-0 text-primary"><AttendanceRate value={data.summary} /></div>
                 </div>
               </div>
             </div>
@@ -97,7 +102,7 @@ export function LearnerCalendarPage() {
               <div className="card card-sm">
                 <div className="card-body">
                   <div className="text-muted small">Countable Days</div>
-                  <div className="h2 m-0">{data.summary.countable_working_days}</div>
+                  <div className="h2 m-0">{data.summary.countable_working_days ?? "N/A"}</div>
                 </div>
               </div>
             </div>

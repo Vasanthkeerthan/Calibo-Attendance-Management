@@ -43,11 +43,12 @@ async function login(role) {
       ? [k.present_days, k.late_days, k.absent_days, k.approved_leave_days]
       : [k.present_today, k.absent_today, k.on_leave_today ?? k.approved_leaves_today, k.pending_leaves],
   );
+  const rate = data.summary.attendance_percentage;
+  assert.equal(await page.locator(".gauge b").textContent(), rate == null ? "N/A" : rate.toFixed(2) + "%");
+  if (data.summary.calculation_status === "provisional") {
+    assert.match(await page.locator(".hero-details").innerText(), /Provisional/);
+  }
   if (role === "Admin") {
-    assert.equal(
-      await page.locator(".gauge b").textContent(),
-      k.overall_attendance_percentage.toFixed(2) + "%",
-    );
     assert.deepEqual(
       await page.locator(".hero-details b").allTextContents(),
       [k.total_learners, k.total_trainers, k.active_batches].map(String),

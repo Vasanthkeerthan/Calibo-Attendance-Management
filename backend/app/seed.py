@@ -20,7 +20,7 @@ from app.models import (
     User,
 )
 from app.security import hash_password
-from app.services.common import create_notification, ensure_default_settings, is_non_working_day
+from app.services.common import academy_today, create_notification, ensure_default_settings, is_non_working_day
 
 
 def seed_database(db: Session) -> None:
@@ -31,7 +31,7 @@ def seed_database(db: Session) -> None:
     if db.query(User).count() > 0:
         return
 
-    today = date.today()
+    today = academy_today()
     start_window = today - timedelta(days=35)
 
     # 1. Admin
@@ -103,7 +103,7 @@ def seed_database(db: Session) -> None:
 
     # 4. Holidays
     holiday_1 = today - timedelta(days=14)
-    if holiday_1.weekday() == 6:
+    while is_non_working_day(holiday_1, set()):
         holiday_1 -= timedelta(days=1)
     holiday_2 = today + timedelta(days=12)
     holidays = [

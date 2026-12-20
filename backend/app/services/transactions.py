@@ -2,7 +2,7 @@
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app.models import Learner, LearnerBatch, LeaveApplication
+from app.models import Batch, Learner, LearnerBatch, LeaveApplication
 from app.services.access import scoped_records
 
 
@@ -17,7 +17,8 @@ def lock_learners(db: Session, ids):
 
 
 def require_interval(db, learner_id, batch_id, start, end):
-    if not db.query(LearnerBatch.id).filter(
+    if not db.query(LearnerBatch.id).join(LearnerBatch.learner).join(LearnerBatch.batch).filter(
+        Learner.joining_date <= start, Batch.start_date <= start, Batch.end_date >= end,
         LearnerBatch.learner_id == learner_id, LearnerBatch.batch_id == batch_id,
         LearnerBatch.assigned_date <= start,
         LearnerBatch.end_date.is_(None) | (LearnerBatch.end_date >= end),

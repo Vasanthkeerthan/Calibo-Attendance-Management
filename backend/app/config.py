@@ -1,4 +1,5 @@
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from urllib.parse import urlsplit
 
 from pydantic import Field, model_validator
@@ -19,9 +20,18 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = Field(60, ge=1, le=720)
     reset_token_expire_minutes: int = Field(15, ge=1, le=60)
     cors_origins: str = ""
+    # Legacy development calendar until the academy confirms its schedule.
+    non_working_weekdays: frozenset[int] = frozenset({6})
+    academy_timezone: str = "Asia/Kolkata"
 
     @model_validator(mode="after")
     def validate_security(self):
+        if not self.non_working_weekdays <= set(range(7)) or len(self.non_working_weekdays) == 7:
+            raise ValueError("Configure weekday numbers 0 to 6 with at least one working day")
+        try:
+            ZoneInfo(self.academy_timezone)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("Unknown academy timezone") from exc
         key = self.jwt_secret_key
         if len(set(key)) < 12 or any(x in key.lower() for x in ("change", "example", "replace", "your-", "secret", "<")):
             raise ValueError("Configure a fresh random JWT signing key")

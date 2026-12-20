@@ -1,5 +1,13 @@
 # REST API Reference — Calibo AI Academy
 
+## Attendance responses in Increment 3
+
+- GET /api/admin/dashboard and /api/trainer/dashboard accept optional batch_id and paired month and year. The default attendance range is today and the previous 30 dates. Summary and batch_stats use that period. Today, headcounts and pending inbox metrics retain their current meanings.
+- GET /api/learner/dashboard returns overall summary since joining. GET /api/attendance/my-calendar defaults to the academy month. Calendar statuses include Unmarked, Pending Leave, Half Day, Review, Ineligible, Holiday and Future.
+- Under /api/reports, daily requires batch_id and report_date. Weekly uses start_date and optional batch_id. Monthly requires month, year and batch_id. Batch-summary accepts optional month/year and batch_id. Individual uses learner_id (optional for self), optional batch_id and optional month/year, defaulting to overall. Trainer individual history is restricted to a current assignment. Monthly bounds require month 1 through 12 and year 1000 through 9999. Invalid pairs return 422.
+- Read [summary fields](ATTENDANCE_CALCULATION_ENGINE.md) before consuming nullable attendance_percentage or countable_working_days. Batch average_attendance_percentage is a compatibility name for the pooled value. Daily totals expose missing and pending separately. A report summary describes the full authorized selection before text search.
+- Staff exports use report_type daily, weekly, monthly, batch or individual with the same filters and format csv or xlsx. Optional search filters non-individual rows. Each row includes counts, percentage in points, Calculation, From, To and As of. Unavailable values are blank. Individual rows repeat the period totals alongside each history date. Empty lists yield headers only. Requests rerun the query, so intervening writes can change the download.
+
 Interactive OpenAPI / Swagger documentation is available outside production at `/docs` and `/redoc`.
 
 ## Authentication (`/api/auth`)
@@ -31,7 +39,7 @@ Interactive OpenAPI / Swagger documentation is available outside production at `
 - `POST /api/leaves` — Learner submits leave application (multipart form with optional document upload).
 - `GET /api/leaves` — List leave applications (role-scoped + filters: status, batch, learner, date).
 - `GET /api/leaves/{id}` — Detailed leave application + approval history.
-- `POST /api/leaves/{id}/decision` — Approve or reject leave with remarks; auto-updates `attendance` to `On Leave` on approval and sends notification.
+- `POST /api/leaves/{id}/decision` — Approve or reject leave with remarks; sends a notification and synchronizes approved full working days only. Half days remain unresolved.
 - `POST /api/leaves/{id}/cancel` — Learner cancels own pending leave.
 
 ## Reports & Exports (`/api/reports`)

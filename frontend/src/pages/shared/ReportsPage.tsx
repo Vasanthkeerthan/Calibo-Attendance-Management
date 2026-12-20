@@ -1,3 +1,4 @@
+import { AttendanceRate, CalculationNote } from "../../components/AttendanceRate";
 import { IconDownload, IconPrinter } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { apiRequest, downloadFile } from "../../api/client";
@@ -121,7 +122,8 @@ export function ReportsPage() {
   const rows = printing ? list.matches : list.rows;
   const exportUrl = (fmt: "xlsx" | "csv") => {
     const q = new URLSearchParams({ report_type: reportType, format: fmt });
-    if (batchId) q.set("batch_id", batchId);
+    if (batchId && ["daily", "monthly", "weekly"].includes(reportType)) q.set("batch_id", batchId);
+    if (list.query && reportType !== "individual") q.set("search", list.query);
     if (reportDate) q.set("report_date", reportDate);
     if (weekStart) q.set("start_date", weekStart);
     if (month) q.set("month", month);
@@ -328,6 +330,12 @@ export function ReportsPage() {
           </small>
         </div>
       )}
+      {reportData?.summary && (
+        <p className="text-muted">
+          <CalculationNote value={reportData.summary} />
+          {reportType !== "individual" && " · Full selection, weighted by countable learner-days."}
+        </p>
+      )}
       {reportType === "daily" && reportData && (
         <div className="card">
           <div className="card-header d-flex justify-content-between">
@@ -355,7 +363,7 @@ export function ReportsPage() {
               </thead>
               <tbody>
                 {rows.map((r: any) => (
-                  <tr key={r.learner_id}>
+                  <tr key={r.learner_id + "/" + r.batch_id}>
                     <td data-label="Learner ID">{r.learner_code}</td>
                     <td data-label="Name" className="fw-semibold">
                       {r.full_name}
@@ -419,7 +427,7 @@ export function ReportsPage() {
                 </thead>
                 <tbody>
                   {rows.map((r: any) => (
-                    <tr key={r.learner_id}>
+                    <tr key={r.learner_id + "/" + r.batch_id}>
                       <td data-label="ID">{r.learner_code}</td>
                       <td data-label="Learner" className="fw-semibold">
                         {r.full_name}
@@ -430,7 +438,7 @@ export function ReportsPage() {
                       <td data-label="Absent">{r.absent_days}</td>
                       <td data-label="Leave">{r.approved_leave_days}</td>
                       <td data-label="Attendance %" className="fw-bold">
-                        {r.attendance_percentage}%
+                        <AttendanceRate value={r} />
                       </td>
                     </tr>
                   ))}
@@ -465,22 +473,22 @@ export function ReportsPage() {
               </thead>
               <tbody>
                 {rows.map((r: any) => (
-                  <tr key={r.learner_id}>
+                  <tr key={r.learner_id + "/" + r.batch_id}>
                     <td data-label="Learner ID">{r.learner_code}</td>
                     <td data-label="Name" className="fw-semibold">
                       {r.full_name}
                     </td>
                     <td data-label="Working Days">{r.total_working_days}</td>
-                    <td data-label="Countable">{r.countable_working_days}</td>
+                    <td data-label="Countable">{r.countable_working_days ?? "N/A"}</td>
                     <td data-label="Present">{r.present_days}</td>
                     <td data-label="Late">{r.late_days}</td>
                     <td data-label="Absent">{r.absent_days}</td>
                     <td data-label="Approved Leave">{r.approved_leave_days}</td>
                     <td data-label="Attendance %">
                       <span
-                        className={`badge ${r.attendance_percentage >= 75 ? "bg-green-lt text-green" : "bg-red-lt text-red"}`}
+                        className="fw-bold"
                       >
-                        {r.attendance_percentage}%
+                        <AttendanceRate value={r} />
                       </span>
                     </td>
                   </tr>
@@ -504,7 +512,7 @@ export function ReportsPage() {
                   <th>Present/Late</th>
                   <th>Absent</th>
                   <th>On Leave</th>
-                  <th>Avg Attendance %</th>
+                  <th>Weighted attendance %</th>
                 </tr>
               </thead>
               <tbody>
@@ -519,8 +527,8 @@ export function ReportsPage() {
                     <td data-label="Present/Late">{r.total_present}</td>
                     <td data-label="Absent">{r.total_absent}</td>
                     <td data-label="On Leave">{r.total_on_leave}</td>
-                    <td data-label="Avg Attendance %" className="fw-bold">
-                      {r.average_attendance_percentage}%
+                    <td data-label="Weighted attendance %" className="fw-bold">
+                      <AttendanceRate value={r} />
                     </td>
                   </tr>
                 ))}
@@ -542,13 +550,13 @@ export function ReportsPage() {
                   <strong>ID:</strong> {reportData.learner.learner_code}
                 </div>
                 <div className="mb-2">
-                  <strong>Batch:</strong> {reportData.learner.batch_name}
+                  <strong>Current batch:</strong> {reportData.learner.batch_name}
                 </div>
                 <div className="mb-2">
                   <strong>Course:</strong> {reportData.learner.course_name}
                 </div>
                 <hr />
-                <div className="h1 text-primary mb-1">{reportData.summary.attendance_percentage}%</div>
+                <div className="h1 text-primary mb-1"><AttendanceRate value={reportData.summary} /></div>
                 <div className="text-muted small">
                   Present: {reportData.summary.present_days} • Late: {reportData.summary.late_days} • Absent:{" "}
                   {reportData.summary.absent_days} • Leave: {reportData.summary.approved_leave_days}
@@ -573,7 +581,7 @@ export function ReportsPage() {
                   <tbody>
                     {reportData.attendance_history.map((h: any, i: number) => (
                       <tr key={i}>
-                        <td data-label="Date">{h.date}</td>
+                        <td data-label="Date">{h.date} · {h.batch_name}</td>
                         <td data-label="Status">
                           <StatusBadge status={h.status} />
                         </td>

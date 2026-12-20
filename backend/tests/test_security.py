@@ -232,7 +232,7 @@ def test_foreign_objects_and_denied_writes(client, identities, db):
 
 def test_import_validates_every_row_before_write(client, identities, db):
     header = "learner_code,batch_name,attendance_date,status,remarks\n"
-    def row(code="LRN-001", batch="DIET Path-1 Batch-1", days=0):
+    def row(code="LRN-001", batch="DIET Path-1 Batch-1", days=int(date.today().weekday() == 6)):
         return f"{code},{batch},{date.today() - timedelta(days=days)},Present,check\n"
     def send(role, data):
         return client.post("/api/attendance/import", headers=identities[role],
