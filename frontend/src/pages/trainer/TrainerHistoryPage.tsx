@@ -1,7 +1,6 @@
 import { IconEdit } from "@tabler/icons-react";
 import React, { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../../api/client";
-import { useRecords } from "../../components/Records";
 import { StatusBadge } from "../../components/StatusBadge";
 import { Dialog, notify, reportError } from "../../components/Workspace";
 import type { Batch } from "../../types";
@@ -10,6 +9,9 @@ export function TrainerHistoryPage() {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [batchId, setBatchId] = useState("");
   const [history, setHistory] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const pageSize = 25;
   const [corrTarget, setCorrTarget] = useState<any>(null);
   const [corrStatus, setCorrStatus] = useState("Present");
   const [corrReason, setCorrReason] = useState("");
@@ -20,20 +22,33 @@ export function TrainerHistoryPage() {
   }, []);
 
   const [date, setDate] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
   const loadId = useRef(0);
-  const load = async () => {
+  const load = async (targetPage = page) => {
     const version = ++loadId.current;
-    const q =
-      "?" +
-      new URLSearchParams({ ...(batchId && { batch_id: batchId }), ...(date && { attendance_date: date }) });
-    const res = await apiRequest<any[]>(`/api/attendance/history${q}`);
+    const params = new URLSearchParams({
+      paginated: "true",
+      limit: String(pageSize),
+      offset: String(targetPage * pageSize),
+    });
+    if (batchId) params.set("batch_id", batchId);
+    if (date) params.set("attendance_date", date);
+    if (searchTerm.trim()) params.set("search", searchTerm.trim());
+    const res = await apiRequest<{ items: any[]; total: number; offset: number; has_more: boolean }>(
+      `/api/attendance/history?${params.toString()}`,
+    );
     if (version !== loadId.current) return;
-    setHistory(res);
+    setHistory(res.items);
+    setTotal(res.total);
   };
 
   useEffect(() => {
-    load().catch(reportError);
-  }, [batchId, date]);
+    setPage(0);
+  }, [batchId, date, searchTerm]);
+
+  useEffect(() => {
+    load(page).catch(reportError);
+  }, [batchId, date, searchTerm, page]);
 
   const submitCorrection = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,36 +62,38 @@ export function TrainerHistoryPage() {
       setCorrTarget(null);
       notify("Attendance corrected");
       setCorrReason("");
-      load().catch(reportError);
+      load(page).catch(reportError);
     } catch (error: any) {
       setErr(error.message);
     }
   };
 
-  const list = useRecords(
-    history,
-    "records",
-    (r) => [r.learner_name, r.learner_code, r.status, r.batch_name, r.attendance_date].join(" "),
-    500,
-  );
   return (
     <>
       <div className="page-header mb-3">
-        <div className="row align-items-center">
+        <div className="row align-items-center g-2">
           <div className="col">
             <h2 className="page-title">Attendance History & Corrections</h2>
           </div>
-          <div className="col-auto ms-auto d-flex gap-2">
+          <div className="col-auto ms-auto d-flex flex-wrap gap-2">
+            <input
+              type="search"
+              className="form-control w-auto"
+              aria-label="Search records"
+              placeholder="Search learner or ID…"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+            />
             <input
               type="date"
-              className="form-control"
+              className="form-control w-auto"
               aria-label="Attendance date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
             />
             <select
               aria-label="Batch"
-              className="form-select"
+              className="form-select w-auto"
               value={batchId}
               onChange={(e) => setBatchId(e.target.value)}
             >
@@ -92,7 +109,6 @@ export function TrainerHistoryPage() {
       </div>
 
       <div className="card">
-        {list.controls}
         <div className="table-responsive">
           <table className="table adaptive table-vcenter card-table">
             <thead>
@@ -106,7 +122,14 @@ export function TrainerHistoryPage() {
               </tr>
             </thead>
             <tbody>
-              {list.rows.map((r) => (
+              {history.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="text-center text-muted py-4">
+                    No matching attendance records
+                  </td>
+                </tr>
+              ) : (
+                history.map((r) => (
                 <tr key={r.id}>
                   <td data-label="Date">{r.attendance_date}</td>
                   <td data-label="Learner">
@@ -138,9 +161,33 @@ export function TrainerHistoryPage() {
                     )}
                   </td>
                 </tr>
-              ))}
+              ))
+              )}
             </tbody>
           </table>
+        </div>
+        <div className="card-footer d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <span className="text-muted small">
+            Page {page + 1} of {Math.max(1, Math.ceil(total / pageSize))} · {total} total record(s)
+          </span>
+          <div className="d-flex gap-2">
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              disabled={page === 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+            >
+              Prev Page
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              disabled={(page + 1) * pageSize >= total}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              Next Page
+            </button>
+          </div>
         </div>
       </div>
 

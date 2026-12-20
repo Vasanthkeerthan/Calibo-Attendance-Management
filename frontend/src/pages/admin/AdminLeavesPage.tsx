@@ -4,18 +4,31 @@ import { apiRequest, downloadFile } from "../../api/client";
 import { useRecords } from "../../components/Records";
 import { StatusBadge } from "../../components/StatusBadge";
 import { Dialog, notify, reportError } from "../../components/Workspace";
-import type { Batch, LeaveItem } from "../../types";
+import type { Batch, Learner, LeaveItem } from "../../types";
 
 export function AdminLeavesPage() {
   const [leaves, setLeaves] = useState<LeaveItem[]>([]);
   const [batches, setBatches] = useState<Batch[]>([]);
+  const [learners, setLearners] = useState<Learner[]>([]);
   const [statusTab, setStatusTab] = useState(
     new URLSearchParams(location.search).get("status") === "Pending" ? "Pending" : "",
   );
   const [batchId, setBatchId] = useState("");
+  const [learnerId, setLearnerId] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [reviewing, setReviewing] = useState<LeaveItem | null>(null);
   const [remarks, setRemarks] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    Promise.all([apiRequest<Batch[]>("/api/batches"), apiRequest<Learner[]>("/api/learners")])
+      .then(([bs, lrns]) => {
+        setBatches(bs);
+        setLearners(lrns);
+      })
+      .catch(reportError);
+  }, []);
 
   const loadId = useRef(0);
   const load = async () => {
@@ -23,18 +36,17 @@ export function AdminLeavesPage() {
     const params = new URLSearchParams();
     if (statusTab) params.set("status", statusTab);
     if (batchId) params.set("batch_id", batchId);
-    const [lvs, bs] = await Promise.all([
-      apiRequest<LeaveItem[]>(`/api/leaves?${params.toString()}`),
-      apiRequest<Batch[]>("/api/batches"),
-    ]);
+    if (learnerId) params.set("learner_id", learnerId);
+    if (fromDate) params.set("from_date", fromDate);
+    if (toDate) params.set("to_date", toDate);
+    const lvs = await apiRequest<LeaveItem[]>(`/api/leaves?${params.toString()}`);
     if (version !== loadId.current) return;
     setLeaves(lvs);
-    setBatches(bs);
   };
 
   useEffect(() => {
     load().catch(reportError);
-  }, [statusTab, batchId]);
+  }, [statusTab, batchId, learnerId, fromDate, toDate]);
 
   const submitDecision = async (action: "Approved" | "Rejected") => {
     if (!reviewing) return;
@@ -63,7 +75,7 @@ export function AdminLeavesPage() {
           <div className="col">
             <h2 className="page-title">Leave Management</h2>
           </div>
-          <div className="col-auto ms-auto">
+          <div className="col-auto ms-auto d-flex flex-wrap gap-2">
             <select
               aria-label="Batch"
               className="form-select w-auto"
@@ -77,6 +89,47 @@ export function AdminLeavesPage() {
                 </option>
               ))}
             </select>
+            <select
+              aria-label="Learner"
+              className="form-select w-auto"
+              value={learnerId}
+              onChange={(e) => setLearnerId(e.target.value)}
+            >
+              <option value="">All Learners</option>
+              {learners.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.full_name} ({l.learner_code})
+                </option>
+              ))}
+            </select>
+            <input
+              type="date"
+              aria-label="From date"
+              className="form-control w-auto"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+            />
+            <input
+              type="date"
+              aria-label="To date"
+              className="form-control w-auto"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+            />
+            {(batchId || learnerId || fromDate || toDate) && (
+              <button
+                type="button"
+                className="btn btn-outline-secondary"
+                onClick={() => {
+                  setBatchId("");
+                  setLearnerId("");
+                  setFromDate("");
+                  setToDate("");
+                }}
+              >
+                Reset Filters
+              </button>
+            )}
           </div>
         </div>
       </div>

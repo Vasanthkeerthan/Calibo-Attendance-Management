@@ -1,7 +1,6 @@
 import { IconDownload, IconEdit, IconUpload } from "@tabler/icons-react";
 import React, { useEffect, useRef, useState } from "react";
 import { apiRequest, downloadFile } from "../../api/client";
-import { useRecords } from "../../components/Records";
 import { StatusBadge } from "../../components/StatusBadge";
 import { Dialog, localDate, notify, reportError } from "../../components/Workspace";
 import type { Batch } from "../../types";
@@ -14,8 +13,14 @@ export function AdminAttendancePage() {
   const [filterMonth, setFilterMonth] = useState("");
   const [filterYear, setFilterYear] = useState(String(new Date().getFullYear()));
   const [filterStatus, setFilterStatus] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
   const [history, setHistory] = useState<any[]>([]);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const [historyPage, setHistoryPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditPage, setAuditPage] = useState(0);
 
   // Manual marking state
   const [markBatchId, setMarkBatchId] = useState("");
@@ -44,9 +49,12 @@ export function AdminAttendancePage() {
   }, []);
 
   const loadHistoryId = useRef(0);
-  const loadHistory = async () => {
+  const loadHistory = async (targetPage = historyPage) => {
     const version = ++loadHistoryId.current;
     const params = new URLSearchParams();
+    params.set("paginated", "true");
+    params.set("limit", String(pageSize));
+    params.set("offset", String(targetPage * pageSize));
     if (batchId) params.set("batch_id", batchId);
     if (filterDate) params.set("attendance_date", filterDate);
     if (filterMonth) {
@@ -55,24 +63,40 @@ export function AdminAttendancePage() {
       params.set("year", filterYear);
     }
     if (filterStatus) params.set("status", filterStatus);
-    const res = await apiRequest<any[]>(`/api/attendance/history?${params.toString()}`);
+    if (searchTerm.trim()) params.set("search", searchTerm.trim());
+    const res = await apiRequest<{ items: any[]; total: number; offset: number; has_more: boolean }>(
+      `/api/attendance/history?${params.toString()}`,
+    );
     if (version !== loadHistoryId.current) return;
-    setHistory(res);
+    setHistory(res.items);
+    setHistoryTotal(res.total);
   };
 
   const loadAuditId = useRef(0);
-  const loadAudit = async () => {
+  const loadAudit = async (targetPage = auditPage) => {
     const version = ++loadAuditId.current;
-    const params = batchId ? `?batch_id=${batchId}` : "";
-    const res = await apiRequest<any[]>(`/api/attendance/audit-logs${params}`);
+    const params = new URLSearchParams();
+    params.set("paginated", "true");
+    params.set("limit", String(pageSize));
+    params.set("offset", String(targetPage * pageSize));
+    if (batchId) params.set("batch_id", batchId);
+    const res = await apiRequest<{ items: any[]; total: number; offset: number; has_more: boolean }>(
+      `/api/attendance/audit-logs?${params.toString()}`,
+    );
     if (version !== loadAuditId.current) return;
-    setAuditLogs(res);
+    setAuditLogs(res.items);
+    setAuditTotal(res.total);
   };
 
   useEffect(() => {
-    if (tab === "records") loadHistory().catch(reportError);
-    if (tab === "audit") loadAudit().catch(reportError);
-  }, [tab, batchId, filterDate, filterMonth, filterYear, filterStatus]);
+    setHistoryPage(0);
+    setAuditPage(0);
+  }, [batchId, filterDate, filterMonth, filterYear, filterStatus, searchTerm, pageSize]);
+
+  useEffect(() => {
+    if (tab === "records") loadHistory(historyPage).catch(reportError);
+    if (tab === "audit") loadAudit(auditPage).catch(reportError);
+  }, [tab, batchId, filterDate, filterMonth, filterYear, filterStatus, searchTerm, historyPage, auditPage, pageSize]);
 
   const revision = useRef(0);
   const loadSheet = async () => {
@@ -143,21 +167,9 @@ export function AdminAttendancePage() {
     fd.append("file", importFile);
     const res = await apiRequest("/api/attendance/import", { method: "POST", body: fd });
     setImportResult(res);
-    loadHistory().catch(reportError);
+    loadHistory(historyPage).catch(reportError);
   };
 
-  const list = useRecords(
-    history,
-    "records",
-    (r) => [r.learner_name, r.learner_code, r.status, r.batch_name, r.attendance_date].join(" "),
-    500,
-  );
-  const audit = useRecords(
-    auditLogs,
-    "changes",
-    (r) => [r.learner_name, r.reason, r.attendance_date].join(" "),
-    200,
-  );
   return (
     <>
       <div className="page-header mb-3">
@@ -269,6 +281,14 @@ export function AdminAttendancePage() {
               <option value="Absent">Absent</option>
               <option value="On Leave">On Leave</option>
             </select>
+            <input
+              type="search"
+              aria-label="Search records"
+              className="form-control w-auto"
+              placeholder="Search learner, ID or batch…"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+            />
             <button
               type="button"
               className="btn btn-outline-secondary"
@@ -278,12 +298,12 @@ export function AdminAttendancePage() {
                 setFilterMonth("");
                 setFilterYear(String(new Date().getFullYear()));
                 setFilterStatus("");
+                setSearchTerm("");
               }}
             >
               Reset
             </button>
           </div>
-          {list.controls}
           <div className="table-responsive">
             <table className="table adaptive table-vcenter card-table">
               <thead>
@@ -297,7 +317,14 @@ export function AdminAttendancePage() {
                 </tr>
               </thead>
               <tbody>
-                {list.rows.map((r) => (
+                {history.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="text-center text-muted py-4">
+                      No matching attendance records
+                    </td>
+                  </tr>
+                ) : (
+                  history.map((r) => (
                   <tr key={r.id}>
                     <td data-label="Date">{r.attendance_date}</td>
                     <td data-label="Learner">
@@ -327,9 +354,43 @@ export function AdminAttendancePage() {
                       </button>
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
+          </div>
+          <div className="card-footer d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <span className="text-muted small">
+              Server-side page {historyPage + 1} of {Math.max(1, Math.ceil(historyTotal / pageSize))} · {historyTotal} total record(s)
+            </span>
+            <div className="d-flex align-items-center gap-2">
+              <select
+                aria-label="Rows per page"
+                className="form-select form-select-sm w-auto"
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+              >
+                <option value={25}>25 / page</option>
+                <option value={50}>50 / page</option>
+                <option value={100}>100 / page</option>
+              </select>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary"
+                disabled={historyPage === 0}
+                onClick={() => setHistoryPage((p) => Math.max(0, p - 1))}
+              >
+                Prev Page
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary"
+                disabled={(historyPage + 1) * pageSize >= historyTotal}
+                onClick={() => setHistoryPage((p) => p + 1)}
+              >
+                Next Page
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -439,7 +500,6 @@ export function AdminAttendancePage() {
 
       {tab === "audit" && (
         <div className="card">
-          {audit.controls}
           <div className="table-responsive">
             <table className="table adaptive table-vcenter card-table">
               <thead>
@@ -454,7 +514,14 @@ export function AdminAttendancePage() {
                 </tr>
               </thead>
               <tbody>
-                {audit.rows.map((log) => (
+                {auditLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="text-center text-muted py-4">
+                      No audit logs found
+                    </td>
+                  </tr>
+                ) : (
+                  auditLogs.map((log) => (
                   <tr key={log.id}>
                     <td data-label="Changed At" className="small text-muted">
                       {log.changed_at.slice(0, 16).replace("T", " ")}
@@ -472,9 +539,33 @@ export function AdminAttendancePage() {
                     </td>
                     <td data-label="By">{log.changed_by}</td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
+          </div>
+          <div className="card-footer d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <span className="text-muted small">
+              Page {auditPage + 1} of {Math.max(1, Math.ceil(auditTotal / pageSize))} · {auditTotal} audit event(s)
+            </span>
+            <div className="d-flex gap-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary"
+                disabled={auditPage === 0}
+                onClick={() => setAuditPage((p) => Math.max(0, p - 1))}
+              >
+                Prev Page
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary"
+                disabled={(auditPage + 1) * pageSize >= auditTotal}
+                onClick={() => setAuditPage((p) => p + 1)}
+              >
+                Next Page
+              </button>
+            </div>
           </div>
         </div>
       )}

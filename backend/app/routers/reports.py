@@ -4,9 +4,9 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
-from app.services.access import assignment_start, batch_scope, individual_assignment
+from app.services.access import assignment_start, authorized_starts, batch_scope, individual_assignment
 from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.models import Batch, Learner, LeaveApplication, User
@@ -93,7 +93,7 @@ def individual_learner_report(
     if batch_id is not None and current_user.role != "admin":
         if not active_lb or batch_id != active_lb.batch_id:
             raise HTTPException(403, "Access denied")
-    target_learner = db.get(Learner, learner_id)
+    target_learner = db.query(Learner).options(joinedload(Learner.user)).filter_by(id=learner_id).first()
     if not target_learner:
         raise HTTPException(404, "Learner not found")
     batch = db.get(Batch, active_lb.batch_id) if active_lb else None
@@ -102,9 +102,11 @@ def individual_learner_report(
     start, end = ((target_learner.joining_date, today) if month is None and year is None
                   else month_bounds(month, year))
     leave_query = db.query(LeaveApplication).filter_by(learner_id=learner_id)
+    preloaded_starts = None
     if current_user.role == "trainer":
         batch_id = active_lb.batch_id
-        first = max(active_lb.assigned_date, assignment_start(db, current_user, batch_id))
+        preloaded_starts = authorized_starts(db, current_user, batch_id)
+        first = max(active_lb.assigned_date, preloaded_starts[batch_id])
         start = max(start, first)
         end = min(end, active_lb.end_date or date.max)
         leave_query = leave_query.filter(
@@ -114,7 +116,8 @@ def individual_learner_report(
         leave_query = leave_query.filter(LeaveApplication.batch_id == batch_id)
     if month is not None:
         leave_query = leave_query.filter(LeaveApplication.from_date <= end, LeaveApplication.to_date >= start)
-    period = Period(db, current_user, start, end, learner_id=learner_id, batch_id=batch_id, today=today)
+    period = Period(db, current_user, start, end, learner_id=learner_id, batch_id=batch_id, today=today,
+                    preloaded_starts=preloaded_starts)
     leaves = leave_query.order_by(LeaveApplication.submitted_at.desc()).all()
     return {
         "learner": {

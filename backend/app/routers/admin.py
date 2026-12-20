@@ -3,10 +3,10 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
-from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.orm import Session, joinedload
 
-from app.services.access import assignment_start, batch_scope, current_memberships, individual_assignment, scoped_records
+from app.services.access import assignment_start, authorized_starts, batch_scope, current_memberships, individual_assignment, scoped_records
 from app.services.transactions import lock_learners
 from app.services.sheets import read_sheet
 from app.services.calculation import Period, dates, report_bounds
@@ -59,9 +59,14 @@ def admin_dashboard(
     db: Session = Depends(get_db),
 ):
     today = academy_today()
-    total_learners = db.query(Learner).filter(Learner.status == "Active").count()
-    total_trainers = db.query(Trainer).filter(Trainer.status == "Active").count()
-    active_batches = db.query(Batch).filter(Batch.status == "Active").count()
+    kpi_row = db.execute(
+        select(
+            select(func.count(Learner.id)).where(Learner.status == "Active").scalar_subquery(),
+            select(func.count(Trainer.id)).where(Trainer.status == "Active").scalar_subquery(),
+            select(func.count(Batch.id)).where(Batch.status == "Active").scalar_subquery(),
+        )
+    ).one()
+    total_learners, total_trainers, active_batches = kpi_row
 
     start, end = report_bounds(month, year, today)
     period = Period(db, current_user, start, end, batch_id=batch_id, today=today)
@@ -71,10 +76,6 @@ def admin_dashboard(
         db, current_user, today, today, batch_id=batch_id, today=today)
     now = current.daily(today)
     present_today, absent_today, on_leave_today = now["present"] + now["late"], now["absent"], now["on_leave"]
-    pending = db.query(LeaveApplication).filter(LeaveApplication.status == "Pending")
-    if batch_id is not None:
-        pending = pending.filter(LeaveApplication.batch_id == batch_id)
-    pending_leaves = pending.count()
     trend = [period.daily(day) for day in dates(max(start, min(end, today) - timedelta(days=9)), min(end, today))
              if period.by_date[day]]
 
@@ -88,6 +89,13 @@ def admin_dashboard(
         .limit(5)
         .all()
     )
+    if len(recent_leaves_rows) < 5:
+        pending_leaves = len(recent_leaves_rows)
+    else:
+        pending = db.query(func.count(LeaveApplication.id)).filter(LeaveApplication.status == "Pending")
+        if batch_id is not None:
+            pending = pending.filter(LeaveApplication.batch_id == batch_id)
+        pending_leaves = pending.scalar() or 0
     recent_pending_leaves = [
         {
             "id": la.id,
@@ -132,22 +140,45 @@ def trainer_dashboard(
     if not trainer:
         raise HTTPException(status_code=404, detail="Trainer profile not found")
 
-    batch_ids = batch_scope(db, current_user, batch_id)
+    starts = authorized_starts(db, current_user, batch_id)
+    batch_ids = list(starts)
     today = academy_today()
     start, end = report_bounds(month, year, today)
-    period = Period(db, current_user, start, end, batch_id=batch_id, today=today)
+    period = Period(db, current_user, start, end, batch_id=batch_id, today=today, preloaded_starts=starts)
     current = period if start <= today <= end else Period(
-        db, current_user, today, today, batch_id=batch_id, today=today)
+        db, current_user, today, today, batch_id=batch_id, today=today, preloaded_starts=starts)
     now = current.daily(today)
     present_today, absent_today, on_leave_today = now["present"] + now["late"], now["absent"], now["on_leave"]
-    total_learners = current_memberships(db, current_user, batch_id).count()
-    pending_leaves = (
-        scoped_records(db.query(LeaveApplication), LeaveApplication, db, current_user)
-        .filter(LeaveApplication.batch_id.in_(batch_ids), LeaveApplication.status == "Pending")
-        .count()
-        if batch_ids
-        else 0
-    )
+    if batch_ids:
+        total_learners = (
+            db.query(func.count(LearnerBatch.id))
+            .filter(
+                LearnerBatch.is_active.is_(True),
+                LearnerBatch.batch_id.in_(batch_ids),
+                LearnerBatch.assigned_date <= today,
+                LearnerBatch.end_date.is_(None) | (LearnerBatch.end_date >= today),
+            )
+            .scalar()
+            or 0
+        )
+        pending_leaves = (
+            db.query(func.count(LeaveApplication.id))
+            .filter(
+                LeaveApplication.status == "Pending",
+                LeaveApplication.batch_id.in_(batch_ids),
+                or_(
+                    *(
+                        and_(LeaveApplication.batch_id == b, LeaveApplication.from_date >= first)
+                        for b, first in starts.items()
+                    )
+                ),
+            )
+            .scalar()
+            or 0
+        )
+    else:
+        total_learners = 0
+        pending_leaves = 0
 
     batch_stats = period.batches_summary()
     return {
@@ -175,8 +206,13 @@ def learner_dashboard(
     if not learner:
         raise HTTPException(status_code=404, detail="Learner profile not found")
 
-    active_lb = get_learner_active_assignment(db, learner.id)
-    batch = db.query(Batch).filter(Batch.id == active_lb.batch_id).first() if active_lb else None
+    active_lb = (
+        db.query(LearnerBatch)
+        .options(joinedload(LearnerBatch.batch))
+        .filter(LearnerBatch.learner_id == learner.id, LearnerBatch.is_active.is_(True))
+        .first()
+    )
+    batch = active_lb.batch if active_lb else None
 
     today = academy_today()
     period = Period(db, current_user, learner.joining_date, today, learner_id=learner.id, today=today)
@@ -250,7 +286,38 @@ def list_batches(
         if not batch_ids:
             return []
         query = query.filter(Batch.id.in_(batch_ids))
-    return [_serialize_batch(db, b) for b in query.all()]
+    batches = query.all()
+    if not batches:
+        return []
+    ids = [b.id for b in batches]
+    learner_counts = dict(
+        db.query(LearnerBatch.batch_id, func.count(LearnerBatch.id))
+        .filter(LearnerBatch.batch_id.in_(ids), LearnerBatch.is_active.is_(True))
+        .group_by(LearnerBatch.batch_id)
+        .all()
+    )
+    trainer_map: dict[int, list[dict]] = {bid: [] for bid in ids}
+    for bid, t in (
+        db.query(TrainerBatch.batch_id, Trainer)
+        .join(Trainer, TrainerBatch.trainer_id == Trainer.id)
+        .filter(TrainerBatch.batch_id.in_(ids), TrainerBatch.is_active.is_(True))
+        .all()
+    ):
+        trainer_map[bid].append({"id": t.id, "trainer_code": t.trainer_code, "full_name": t.full_name})
+    return [
+        {
+            "id": b.id,
+            "batch_code": b.batch_code,
+            "batch_name": b.batch_name,
+            "course_name": b.course_name,
+            "start_date": b.start_date.isoformat(),
+            "end_date": b.end_date.isoformat(),
+            "status": b.status,
+            "learner_count": learner_counts.get(b.id, 0),
+            "trainers": trainer_map[b.id],
+        }
+        for b in batches
+    ]
 
 
 @router.post("/api/batches")
@@ -372,8 +439,32 @@ def list_trainers(
     _: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
-    trainers = db.query(Trainer).order_by(Trainer.id.desc()).all()
-    return [_serialize_trainer(db, t) for t in trainers]
+    trainers = db.query(Trainer).options(joinedload(Trainer.user)).order_by(Trainer.id.desc()).all()
+    if not trainers:
+        return []
+    ids = [t.id for t in trainers]
+    batch_map: dict[int, list[dict]] = {tid: [] for tid in ids}
+    for tid, b in (
+        db.query(TrainerBatch.trainer_id, Batch)
+        .join(Batch, TrainerBatch.batch_id == Batch.id)
+        .filter(TrainerBatch.trainer_id.in_(ids), TrainerBatch.is_active.is_(True))
+        .all()
+    ):
+        batch_map[tid].append({"id": b.id, "batch_code": b.batch_code, "batch_name": b.batch_name})
+    return [
+        {
+            "id": t.id,
+            "user_id": t.user_id,
+            "trainer_code": t.trainer_code,
+            "full_name": t.full_name,
+            "email": t.user.email,
+            "username": t.user.username,
+            "mobile": t.mobile,
+            "status": t.status,
+            "batches": batch_map[t.id],
+        }
+        for t in trainers
+    ]
 
 
 @router.post("/api/trainers")
@@ -493,8 +584,13 @@ def assign_trainer_batches(
 # LEARNER MANAGEMENT & BATCH TRANSFERS
 # ==============================================================================
 def _serialize_learner(db: Session, learner: Learner) -> dict:
-    active_lb = get_learner_active_assignment(db, learner.id)
-    batch = db.query(Batch).filter(Batch.id == active_lb.batch_id).first() if active_lb else None
+    active_lb = (
+        db.query(LearnerBatch)
+        .options(joinedload(LearnerBatch.batch))
+        .filter(LearnerBatch.learner_id == learner.id, LearnerBatch.is_active.is_(True))
+        .first()
+    )
+    batch = active_lb.batch if active_lb else None
     return {
         "id": learner.id,
         "user_id": learner.user_id,
@@ -517,17 +613,58 @@ def list_learners(
     current_user: User = Depends(require_roles("admin", "trainer")),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Learner)
-    if current_user.role == "trainer":
-        ids = current_memberships(db, current_user, batch_id).with_entities(LearnerBatch.learner_id)
-        query = query.filter(Learner.id.in_(ids))
-    learners = query.order_by(Learner.id.desc()).all()
-    results = [_serialize_learner(db, lrn) for lrn in learners]
+    query = db.query(Learner).options(joinedload(Learner.user))
+    allowed: list[int] | None = None
     if current_user.role == "trainer":
         allowed = batch_scope(db, current_user, batch_id)
-        return [r for r in results if r["batch_id"] in allowed]
-    if batch_id is not None:
-        results = [r for r in results if r["batch_id"] == batch_id]
+        if not allowed:
+            return []
+        today = academy_today()
+        ids = db.query(LearnerBatch.learner_id).filter(
+            LearnerBatch.is_active.is_(True),
+            LearnerBatch.batch_id.in_(allowed),
+            LearnerBatch.assigned_date <= today,
+            LearnerBatch.end_date.is_(None) | (LearnerBatch.end_date >= today),
+        )
+        query = query.filter(Learner.id.in_(ids))
+    elif batch_id is not None:
+        ids = db.query(LearnerBatch.learner_id).filter(
+            LearnerBatch.is_active.is_(True),
+            LearnerBatch.batch_id == batch_id,
+        )
+        query = query.filter(Learner.id.in_(ids))
+
+    learners = query.order_by(Learner.id.desc()).all()
+    if not learners:
+        return []
+    learner_ids = [lrn.id for lrn in learners]
+    active_map: dict[int, Batch] = {}
+    for lid, b in (
+        db.query(LearnerBatch.learner_id, Batch)
+        .join(Batch, LearnerBatch.batch_id == Batch.id)
+        .filter(LearnerBatch.learner_id.in_(learner_ids), LearnerBatch.is_active.is_(True))
+        .all()
+    ):
+        active_map[lid] = b
+    results = []
+    for lrn in learners:
+        batch = active_map.get(lrn.id)
+        if allowed is not None and (not batch or batch.id not in allowed):
+            continue
+        results.append({
+            "id": lrn.id,
+            "user_id": lrn.user_id,
+            "learner_code": lrn.learner_code,
+            "full_name": lrn.full_name,
+            "email": lrn.user.email,
+            "username": lrn.user.username,
+            "mobile": lrn.mobile,
+            "joining_date": lrn.joining_date.isoformat(),
+            "status": lrn.status,
+            "batch_id": batch.id if batch else None,
+            "batch_name": batch.batch_name if batch else None,
+            "course_name": batch.course_name if batch else None,
+        })
     return results
 
 

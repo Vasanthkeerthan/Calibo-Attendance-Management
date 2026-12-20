@@ -1,7 +1,7 @@
 import calendar
 import io
 from datetime import date, timedelta
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from sqlalchemy.orm import Session
@@ -312,12 +312,19 @@ def correct_attendance(
 
 @router.get("/history")
 def list_attendance_history(
+    response: Response,
     batch_id: int | None = None,
     learner_id: int | None = None,
     attendance_date: date | None = None,
+    from_date: date | None = None,
+    to_date: date | None = None,
     month: int | None = None,
     year: int | None = None,
     status: str | None = None,
+    search: str | None = None,
+    limit: int = Query(default=500, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    paginated: bool = False,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -339,6 +346,10 @@ def list_attendance_history(
         query = query.filter(Attendance.learner_id == learner_id)
     if attendance_date is not None:
         query = query.filter(Attendance.attendance_date == attendance_date)
+    if from_date is not None:
+        query = query.filter(Attendance.attendance_date >= from_date)
+    if to_date is not None:
+        query = query.filter(Attendance.attendance_date <= to_date)
     if month is not None and year is not None:
         last_day = calendar.monthrange(year, month)[1]
         query = query.filter(
@@ -347,9 +358,25 @@ def list_attendance_history(
         )
     if status:
         query = query.filter(Attendance.status == status)
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        query = query.filter(
+            Learner.full_name.ilike(pattern)
+            | Learner.learner_code.ilike(pattern)
+            | Batch.batch_name.ilike(pattern)
+        )
 
-    rows = query.order_by(Attendance.attendance_date.desc(), Learner.learner_code.asc()).limit(500).all()
-    return [
+    total = query.count()
+    rows = (
+        query.order_by(Attendance.attendance_date.desc(), Learner.learner_code.asc(), Attendance.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    has_more = offset + len(rows) < total
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Has-More"] = "true" if has_more else "false"
+    items = [
         {
             "id": att.id,
             "learner_id": lrn.id,
@@ -364,11 +391,22 @@ def list_attendance_history(
         }
         for att, lrn, b in rows
     ]
+    if paginated:
+        return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": has_more}
+    return items
 
 
 @router.get("/audit-logs")
 def list_attendance_audit_logs(
+    response: Response,
     batch_id: int | None = None,
+    learner_id: int | None = None,
+    from_date: date | None = None,
+    to_date: date | None = None,
+    search: str | None = None,
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    paginated: bool = False,
     current_user: User = Depends(require_roles("admin", "trainer")),
     db: Session = Depends(get_db),
 ):
@@ -382,9 +420,32 @@ def list_attendance_audit_logs(
     query = scoped_records(query, Attendance, db, current_user)
     if batch_id is not None:
         query = query.filter(Attendance.batch_id == batch_id)
+    if learner_id is not None:
+        query = query.filter(Attendance.learner_id == learner_id)
+    if from_date is not None:
+        query = query.filter(Attendance.attendance_date >= from_date)
+    if to_date is not None:
+        query = query.filter(Attendance.attendance_date <= to_date)
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        query = query.filter(
+            Learner.full_name.ilike(pattern)
+            | Learner.learner_code.ilike(pattern)
+            | AttendanceAuditLog.reason.ilike(pattern)
+            | User.username.ilike(pattern)
+        )
 
-    rows = query.order_by(AttendanceAuditLog.changed_at.desc()).limit(200).all()
-    return [
+    total = query.count()
+    rows = (
+        query.order_by(AttendanceAuditLog.changed_at.desc(), AttendanceAuditLog.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    has_more = offset + len(rows) < total
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Has-More"] = "true" if has_more else "false"
+    items = [
         {
             "id": log.id,
             "attendance_id": att.id,
@@ -400,6 +461,9 @@ def list_attendance_audit_logs(
         }
         for log, att, lrn, b, usr in rows
     ]
+    if paginated:
+        return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": has_more}
+    return items
 
 
 @router.get("/import-template")

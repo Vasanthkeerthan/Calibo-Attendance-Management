@@ -6,9 +6,10 @@ from datetime import date, timedelta
 from fastapi import HTTPException
 from sqlalchemy import and_, or_
 
+from app.config import get_settings
 from app.models import Attendance, Batch, Holiday, Learner, LearnerBatch, LeaveApplication
 from app.services.access import authorized_starts, batch_scope
-from app.services.common import academy_today, is_non_working_day
+from app.services.common import academy_today
 
 
 def month_bounds(month, year):
@@ -60,7 +61,7 @@ def outcome(mark, leave):
 class Period:
     """One scoped read for a requested period. No database access inside day loops."""
 
-    def __init__(self, db, user, start, end, *, learner_id=None, batch_id=None, today=None):
+    def __init__(self, db, user, start, end, *, learner_id=None, batch_id=None, today=None, preloaded_starts=None):
         self.today = today or academy_today()
         self.start, self.end = start, end
         self.through = min(end, self.today)
@@ -72,11 +73,17 @@ class Period:
                 raise HTTPException(403, "Access denied")
             scope = [batch_id] if batch_id is not None else None
         elif user.role == "trainer":
-            starts = authorized_starts(db, user, batch_id)
+            if preloaded_starts is not None:
+                if batch_id is not None and batch_id not in preloaded_starts:
+                    raise HTTPException(403, "Access denied")
+                starts = {batch_id: preloaded_starts[batch_id]} if batch_id is not None else preloaded_starts
+            else:
+                starts = authorized_starts(db, user, batch_id)
             scope = list(starts)
         else:
             scope = batch_scope(db, user, batch_id)
 
+        self.non_working_weekdays = get_settings().non_working_weekdays
         self.holidays = dict(db.query(Holiday.holiday_date, Holiday.title)
                              .filter(Holiday.holiday_date.between(start, end)).all())
         self.members = {}
@@ -159,7 +166,7 @@ class Period:
             for d, (bid, uncertain) in owners.items():
                 key = lid, bid, d
                 mark = marks.get(key)
-                if is_non_working_day(d, self.holidays):
+                if d.weekday() in self.non_working_weekdays or d in self.holidays:
                     label = "Holiday"
                 elif bid is None or (uncertain and not mark and key not in leave):
                     label = "Review"
