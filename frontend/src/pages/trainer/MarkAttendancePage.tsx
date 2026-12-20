@@ -5,9 +5,13 @@ import { localDate, reportError } from "../../components/Workspace";
 import type { Batch } from "../../types";
 
 export function MarkAttendancePage() {
+  const params = new URLSearchParams(location.search);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [batchId, setBatchId] = useState("");
-  const [attDate, setAttDate] = useState(localDate());
+  const [attDate, setAttDate] = useState(() => {
+    const day = params.get("date") || "";
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : localDate();
+  });
   const [sheet, setSheet] = useState<any>(null);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
@@ -17,7 +21,7 @@ export function MarkAttendancePage() {
     apiRequest<Batch[]>("/api/batches")
       .then((bs) => {
         setBatches(bs);
-        if (bs[0]) setBatchId((current) => current || String(bs[0].id));
+        if (bs[0]) setBatchId((current) => current || String(bs.find(b => String(b.id) === params.get("batch_id"))?.id ?? bs[0].id));
       })
       .catch(reportError);
   }, []);

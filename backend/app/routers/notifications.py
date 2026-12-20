@@ -3,9 +3,10 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user, require_roles
-from app.models import Attendance, Batch, Learner, LearnerBatch, LeaveApplication, Notification, User
-from app.services.access import authorized_starts, batch_scope, scoped_records
-from app.services.common import academy_today, create_unique_notification, get_holiday_dates, is_non_working_day
+from app.models import LeaveApplication, Notification, User
+from app.services.access import authorized_starts, scoped_records
+from app.services.common import academy_today, create_unique_notification
+from app.routers.operations import submission_tracker
 
 router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
 
@@ -68,44 +69,20 @@ def sync_operational_alerts(
 ):
     """Generate deduplicated in-app notifications for missing attendance today in authorized batches."""
     today = academy_today()
-    if is_non_working_day(today, get_holiday_dates(db, today, today)):
-        return {"created": 0}
-    scope = batch_scope(db, current_user)
-    batches_q = db.query(Batch).filter(Batch.status == "Active", Batch.start_date <= today, Batch.end_date >= today)
-    if scope is not None:
-        if not scope:
-            return {"created": 0}
-        batches_q = batches_q.filter(Batch.id.in_(scope))
+    db.query(User.id).filter_by(id=current_user.id).with_for_update().one()
+    tracker = submission_tracker(today, current_user, db)
     created = 0
-    for b in batches_q.all():
-        eligible = (
-            db.query(LearnerBatch.id)
-            .join(Learner, Learner.id == LearnerBatch.learner_id)
-            .filter(
-                LearnerBatch.batch_id == b.id,
-                LearnerBatch.assigned_date <= today,
-                LearnerBatch.end_date.is_(None) | (LearnerBatch.end_date >= today),
-                Learner.status == "Active",
-                Learner.joining_date <= today,
-            )
-            .count()
-        )
-        if not eligible:
-            continue
-        marked = db.query(Attendance.id).filter(Attendance.batch_id == b.id, Attendance.attendance_date == today).count()
-        if marked < eligible:
+    for batch in tracker["batches"]:
+        if batch["missing_count"]:
             n = create_unique_notification(
-                db,
-                current_user.id,
-                f"Pending Attendance: {b.batch_name}",
-                f"{eligible - marked} of {eligible} learner(s) still unrecorded for {today.isoformat()}.",
-                "attendance_missing",
-                b.id,
+                db, current_user.id,
+                f"Pending Attendance {today}: {batch['batch_name']}"[:150],
+                f"{batch['missing_count']} of {batch['eligible_learners']} learner(s) still unrecorded for {today}.",
+                "attendance_missing", batch["batch_id"],
             )
             if n:
                 created += 1
-    if created:
-        db.commit()
+    db.commit()
     return {"created": created}
 
 

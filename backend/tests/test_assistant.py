@@ -75,6 +75,21 @@ def test_assistant_roles_and_manipulation_guardrails(tmp_path):
         assert client.get("/api/assistant/suggestions").status_code == 401
         assert client.post("/api/assistant/ask", json={"question": "hi"}).status_code == 401
 
+        for role in ("adm", "trn", "lrn"):
+            headers = ctx[f"{role}_hdr"]
+            suggestions = client.get("/api/assistant/suggestions", headers=headers).json()["suggestions"]
+            for question in suggestions:
+                response = client.post("/api/assistant/ask", json={"question": question}, headers=headers)
+                assert response.status_code == 200
+                result = response.json()
+                assert result["answer"] and result["source"]
+                if role != "adm":
+                    assert "Beta" not in result["answer"]
+                if "trend" in question:
+                    assert "day range" in result["answer"]
+                if "repeated" in question:
+                    assert "Repeated recorded absences" in result["answer"]
+
         # Admin summary & pending leaves
         r_adm = client.post("/api/assistant/ask", json={"question": "How many leave requests are pending?"}, headers=ctx["adm_hdr"])
         assert r_adm.status_code == 200

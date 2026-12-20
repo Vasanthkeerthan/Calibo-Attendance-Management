@@ -95,19 +95,19 @@ def create_unique_notification(
     notif_type: str,
     reference_id: int | None = None,
 ) -> Notification | None:
-    """Insert notification only if an identical unread notification does not already exist."""
+    """Insert notification only if a matching notification does not already exist."""
     existing = (
-        db.query(Notification.id)
+        db.query(Notification)
         .filter(
             Notification.user_id == user_id,
             Notification.type == notif_type,
             Notification.reference_id == reference_id,
             Notification.title == title,
-            Notification.is_read.is_(False),
         )
         .first()
     )
     if existing:
+        existing.message = message
         return None
     return create_notification(db, user_id, title, message, notif_type, reference_id)
 

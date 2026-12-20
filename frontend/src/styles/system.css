@@ -1043,7 +1043,8 @@ html {
     display: none;
   }
   .dashboard-heading .btn {
-    flex: 1;
+    flex: 1 1 150px;
+    min-height: 44px;
   }
   .page-header input[aria-label="Year"] {
     max-width: 125px;
@@ -1240,7 +1241,7 @@ html {
 }
 .hm-daynum {
   font-size: 10px;
-  opacity: 0.78;
+  opacity: 1;
 }
 .hm-code {
   font-family: var(--mono);
@@ -1261,7 +1262,7 @@ html {
 .tone-azure   { background: #e0f2fe; color: #075985; border-color: #7dd3fc; }
 .tone-review  { background: #fae8ff; color: #6b21a8; border-color: #d8b4fe; }
 .tone-future,
-.tone-ineligible { background: transparent; color: var(--muted); opacity: 0.55; border-style: dashed; }
+.tone-ineligible { background: transparent; color: var(--muted); border-style: dashed; }
 
 [data-bs-theme="dark"] .tone-emerald { background: #064e3b; color: #a7f3d0; border-color: #059669; }
 [data-bs-theme="dark"] .tone-amber   { background: #78350f; color: #fde68a; border-color: #d97706; }
@@ -1291,6 +1292,7 @@ html {
   border: 1px solid var(--edge);
 }
 .assistant-msg {
+  overflow-wrap: anywhere;
   padding: 10px 12px;
   border-radius: 10px;
   font-size: 13px;

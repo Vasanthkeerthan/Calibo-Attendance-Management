@@ -61,7 +61,8 @@ def outcome(mark, leave):
 class Period:
     """One scoped read for a requested period. No database access inside day loops."""
 
-    def __init__(self, db, user, start, end, *, learner_id=None, batch_id=None, today=None, preloaded_starts=None):
+    def __init__(self, db, user, start, end, *, learner_id=None, batch_id=None, today=None, preloaded_starts=None, collect_series=False):
+        self.series = defaultdict(list)
         self.today = today or academy_today()
         self.start, self.end = start, end
         self.through = min(end, self.today)
@@ -175,6 +176,8 @@ class Period:
                 self.total[label] += 1
                 self.by_date[d][label] += 1
                 if bid is not None:
+                    if collect_series and label != "Holiday":
+                        self.series[lid, bid].append((d, label))
                     self.by_pair[lid, bid][label] += 1
                     self.by_batch[bid][label] += 1
                 if learner_id is not None or start == end:

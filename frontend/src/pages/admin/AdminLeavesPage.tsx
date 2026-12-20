@@ -228,7 +228,10 @@ export function AdminLeavesPage() {
                           Review
                         </button>
                       ) : (
-                        <span className="text-muted small">{lv.acted_by || "-"}</span>
+                        <button type="button" className="btn btn-sm" onClick={() => {
+                          setError("");
+                          setReviewing(lv);
+                        }}>View timeline</button>
                       )}
                     </td>
                   </tr>
@@ -271,7 +274,8 @@ export function AdminLeavesPage() {
                   <strong>Reason:</strong> {reviewing.reason}
                 </div>
               </div>
-              <div className="mb-3">
+              <p>Submitted {reviewing.submitted_at.slice(0, 16).replace("T", " ")} · {reviewing.status}</p>
+              {reviewing.status === "Pending" && <div className="mb-3">
                 <label htmlFor="AdminLeavesPage-0" className="form-label">
                   Admin Remarks
                 </label>
@@ -286,7 +290,7 @@ export function AdminLeavesPage() {
                 <small className="text-muted d-block mt-1">
                   Note: Leave entitlement balances are not enforced automatically; decisions follow academy review policy.
                 </small>
-              </div>
+              </div>}
               {reviewing.approval_history?.length > 0 && (
                 <div className="mt-3">
                   <div className="small fw-semibold mb-1">Decision Timeline</div>
@@ -305,12 +309,14 @@ export function AdminLeavesPage() {
               <button type="button" className="btn btn-secondary" onClick={() => setReviewing(null)}>
                 Close
               </button>
+              {reviewing.status === "Pending" && <>
               <button type="button" className="btn btn-danger" onClick={() => submitDecision("Rejected")}>
                 <IconX size={16} className="me-1" /> Reject
               </button>
               <button type="button" className="btn btn-success" onClick={() => submitDecision("Approved")}>
                 <IconCheck size={16} className="me-1" /> Approve
               </button>
+              </>}
             </div>
           </div>
         </Dialog>

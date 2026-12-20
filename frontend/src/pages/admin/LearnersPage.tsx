@@ -18,6 +18,7 @@ export function LearnersPage() {
   const [targetBatchId, setTargetBatchId] = useState("");
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
+  const importVersion = useRef(0);
   const [importResult, setImportResult] = useState<any>(null);
   const [form, setForm] = useState({
     full_name: "",
@@ -138,13 +139,15 @@ export function LearnersPage() {
     load().catch(reportError);
   };
 
-  const handleImport = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleImport = async (preview: boolean) => {
+    const version = ++importVersion.current;
     if (!importFile) return;
     const fd = new FormData();
     fd.append("file", importFile);
-    const res = await apiRequest("/api/learners/import", { method: "POST", body: fd });
+    const res = await apiRequest(preview ? "/api/learners/import-preview" : "/api/learners/import", { method: "POST", body: fd });
+    if (version !== importVersion.current) return;
     setImportResult(res);
+    if (preview) return;
     load().catch(reportError);
   };
 
@@ -191,6 +194,8 @@ export function LearnersPage() {
               className="btn btn-outline-secondary"
               onClick={() => {
                 setImportResult(null);
+                importVersion.current++;
+                setImportFile(null);
                 setImportModalOpen(true);
               }}
             >
@@ -494,12 +499,13 @@ export function LearnersPage() {
                 onClick={() => setImportModalOpen(false)}
               />
             </div>
-            <form onSubmit={(e) => handleImport(e).catch(reportError)}>
+            <form onSubmit={(e) => { e.preventDefault(); handleImport(false).catch(reportError); }}>
               <div className="card-body">
                 <p className="text-muted small">
                   Upload an <code>.xlsx</code> or <code>.csv</code> file using our template columns:
                   <code> full_name, email, mobile, batch_name, joining_date, password</code>.
                 </p>
+                <p className="small">Preview checks every row. Import creates accounts only if all rows are valid.</p>
                 <button
                   type="button"
                   className="btn btn-sm btn-outline-primary mb-3"
@@ -516,13 +522,15 @@ export function LearnersPage() {
                   type="file"
                   accept=".xlsx,.csv"
                   className="form-control"
-                  onChange={(e) => setImportFile(e.target.files?.[0] || null)}
+                  onChange={(e) => { importVersion.current++; setImportResult(null); setImportFile(e.target.files?.[0] || null); }}
                   required
                 />
                 {importResult && (
                   <div className="alert alert-info mt-3 mb-0">
                     <div>
-                      Created: <strong>{importResult.created}</strong> learner(s)
+                      {importResult.valid_count != null
+                        ? `${importResult.valid_count} valid, ${importResult.error_count} errors. No accounts created.`
+                        : <>Created: <strong>{importResult.created}</strong> learner(s)</>}
                     </div>
                     {importResult.errors?.length > 0 && (
                       <ul className="mb-0 mt-1 small">
@@ -538,7 +546,9 @@ export function LearnersPage() {
                 <button type="button" className="btn btn-secondary" onClick={() => setImportModalOpen(false)}>
                   Close
                 </button>
-                <button type="submit" className="btn btn-primary">
+                <button type="button" className="btn btn-outline-primary" disabled={!importFile}
+                  onClick={() => handleImport(true).catch(reportError)}>Preview & Validate</button>
+                <button type="submit" className="btn btn-primary" disabled={!importFile || importResult?.can_import === false}>
                   Upload & Import
                 </button>
               </div>

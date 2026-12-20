@@ -61,7 +61,8 @@ export function AttendanceHeatmap({
   legend?: HeatmapLegendItem[];
   title?: string;
 }) {
-  const [active, setActive] = useState<HeatmapDay | null>(null);
+  const [selected, setSelected] = useState("");
+  const active = days.find(day => day.date === selected);
 
   if (!days.length) {
     return <p className="text-muted mb-0">No calendar dates available for this selection.</p>;
@@ -81,7 +82,7 @@ export function AttendanceHeatmap({
         </div>
       </div>
 
-      <div className="heatmap-grid" role="grid" aria-label={title}>
+      <div className="heatmap-grid" role="group" aria-label={title}>
         {days.map((d) => {
           const label = describeDay(d);
           const code = DEFAULT_CODES[d.status] ?? "";
@@ -91,10 +92,11 @@ export function AttendanceHeatmap({
               type="button"
               key={d.date}
               className={`hm-cell tone-${d.tone} ${isSelected ? "selected" : ""}`}
-              aria-label={label}
+              aria-label={`${d.date.slice(8)}${code} · ${label}`}
+              aria-pressed={isSelected}
               title={label}
-              onClick={() => setActive(d)}
-              onFocus={() => setActive(d)}
+              onClick={() => setSelected(d.date)}
+              onFocus={() => setSelected(d.date)}
             >
               <span className="hm-daynum">{d.date.slice(8)}</span>
               <span className="hm-code">{code}</span>

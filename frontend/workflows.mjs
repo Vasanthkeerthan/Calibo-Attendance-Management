@@ -33,6 +33,10 @@ async function login(role) {
   await click("Sign in");
   const data = await (await response).json();
   await page.locator(".apexcharts-svg").first().waitFor();
+  await click("Calibo Assistant");
+  await page.locator("dialog .btn-outline-primary").first().click();
+  await page.locator(".assistant-msg.assistant").waitFor();
+  await page.keyboard.press("Escape");
   const numbers = await page
     .locator(".tile strong")
     .evaluateAll((nodes) => nodes.map((n) => Number(n.textContent)));
@@ -72,6 +76,16 @@ async function login(role) {
   await click("Open navigation");
   assert.equal((await page.locator('dialog a[href^="/admin"]').count()) > 0, role === "Admin");
   await page.keyboard.press("Escape");
+  if (role !== "Learner") {
+    await go(home + "/operations");
+    await page.getByText("Active Batches", { exact: true }).first().waitFor();
+    await click("Sync today's alerts");
+    if (role === "Admin") {
+      const activity = page.waitForResponse(r => r.url().includes("/api/operations/activity-centre"));
+      await page.getByRole("tab", { name: "Audit & Activity Centre" }).click();
+      assert.ok((await activity).ok());
+    }
+  }
   console.log(role, "dashboard, chart, theme, palette and role guard");
   return { page, go, button, click, fill, password };
 }
@@ -92,6 +106,9 @@ async function reports({ page, go, click }, role) {
       assert((await stat(await download.path())).size > 0);
     }
   }
+  const pdf = await page.pdf({ format: "A4", printBackground: true });
+  assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+  console.log(role, "print to PDF");
   console.log(role, "five report modes with CSV and Excel");
 }
 try {
@@ -170,7 +187,15 @@ try {
       (r) => r.url().includes("/attendance/history?") && !r.url().includes("attendance_date"),
     );
     await go("/trainer/history");
-    const locked = (await (await history).json()).find((r) => r.locked_by_leave);
+    let records = await (await history).json();
+    let locked = records.items.find(r => r.locked_by_leave);
+    while (!locked && records.has_more) {
+      const next = page.waitForResponse(r => r.url().includes("/attendance/history?") &&
+        Number(new URL(r.url()).searchParams.get("offset")) > records.offset);
+      await click("Next Page");
+      records = await (await next).json();
+      locked = records.items.find(r => r.locked_by_leave);
+    }
     assert(locked);
     await go("/trainer/mark-attendance");
     await page.locator(".marking tbody tr").first().waitFor();
@@ -214,21 +239,26 @@ try {
     await fill("Search", "NoSuchCohort");
     await page.getByText("No matching batches").waitFor();
     await go("/admin/attendance");
-    await click("Next");
-    await page.getByText(/16–30 of/).waitFor();
+    const second = page.waitForResponse(r => r.url().includes("/attendance/history?") &&
+      new URL(r.url()).searchParams.get("offset") === "25");
+    await click("Next Page");
+    const records = await (await second).json();
+    assert.equal(records.offset, 25);
+    assert.ok(records.total > 25 && records.items.length);
+    await page.getByText(/Server-side page 2 of/).waitFor();
     console.log("Dialog keyboard, batch creation, empty search and pagination");
     await reports(admin, "admin");
     for (const [path, trigger, content] of [
       [
         "learners",
         "Import Excel/CSV",
-        "full_name,email,mobile,batch_name,joining_date,password\nQA Learner,fixture@example.test,9000000123,Synthetic cohort,2026-12-01," +
+        "full_name,email,mobile,batch_name,joining_date,password\nQA Learner,fixture@example.com,9000000123,Synthetic cohort,2026-12-01," +
           randomUUID(),
       ],
       [
         "attendance",
         "Import Attendance (.xlsx/.csv)",
-        "email,batch_name,attendance_date,status,remarks\nfixture@example.test,Synthetic cohort,2026-12-02,Present,verified",
+        "email,batch_name,attendance_date,status,remarks\nfixture@example.com,Synthetic cohort,2026-12-02,Present,verified",
       ],
     ]) {
       await go("/admin/" + path);
@@ -239,7 +269,10 @@ try {
       await page
         .locator("input[type=file]")
         .setInputFiles({ name: "fixture.csv", mimeType: "text/csv", buffer: Buffer.from(content) });
+      await click("Preview & Validate");
+      await page.getByText(/1 valid, 0 error/).waitFor();
       await click("Upload & Import");
+      if (path === "attendance") await page.getByText(/Imported: 1/).waitFor();
       await page.locator("dialog .alert strong").filter({ hasText: /^1$/ }).first().waitFor();
       await page.keyboard.press("Escape");
     }

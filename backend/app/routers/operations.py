@@ -1,7 +1,7 @@
 """Phase 2 operational productivity APIs: submission tracker, audit & activity centre, and scoped search."""
 from datetime import date
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func
+from sqlalchemy import String, and_, case, cast, func, literal, or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -17,7 +17,7 @@ from app.models import (
     Trainer,
     User,
 )
-from app.services.access import authorized_starts, batch_scope, current_memberships, scoped_records
+from app.services.access import authorized_starts, batch_scope, current_memberships
 from app.services.common import academy_today, get_holiday_dates, is_non_working_day
 
 router = APIRouter(prefix="/api/operations", tags=["Operations & Productivity"])
@@ -34,7 +34,7 @@ def submission_tracker(
     non_working = is_non_working_day(day, holidays)
 
     starts = authorized_starts(db, current_user) if current_user.role == "trainer" else None
-    scope = list(starts) if starts is not None else batch_scope(db, current_user)
+    scope = [bid for bid, start in starts.items() if start <= day] if starts is not None else batch_scope(db, current_user)
 
     if scope == []:
         return {"date": day.isoformat(), "is_non_working_day": non_working, "summary": {"total_batches": 0, "completed": 0, "incomplete": 0, "pending": 0}, "batches": []}
@@ -47,69 +47,62 @@ def submission_tracker(
         return {"date": day.isoformat(), "is_non_working_day": non_working, "summary": {"total_batches": 0, "completed": 0, "incomplete": 0, "pending": 0}, "batches": []}
 
     bids = [b.id for b in batches]
-    eligible_counts = dict(
-        db.query(LearnerBatch.batch_id, func.count(func.distinct(LearnerBatch.learner_id)))
+    # Count coverage once per eligible learner, even when leave has a linked mark.
+    roster = (
+        db.query(LearnerBatch.batch_id, LearnerBatch.learner_id)
         .join(Learner, Learner.id == LearnerBatch.learner_id)
         .filter(
             LearnerBatch.batch_id.in_(bids),
             LearnerBatch.assigned_date <= day,
             LearnerBatch.end_date.is_(None) | (LearnerBatch.end_date >= day),
-            Learner.status == "Active",
-            Learner.joining_date <= day,
-        )
-        .group_by(LearnerBatch.batch_id)
-        .all()
+            Learner.status == "Active", Learner.joining_date <= day,
+            Learner.user.has(User.is_active.is_(True)),
+        ).distinct().subquery()
     )
-    marked_counts = dict(
-        db.query(Attendance.batch_id, func.count(Attendance.id))
-        .filter(Attendance.batch_id.in_(bids), Attendance.attendance_date == day)
-        .group_by(Attendance.batch_id)
-        .all()
+    r = roster.c
+    coverage = (
+        db.query(r.batch_id, r.learner_id, Attendance.updated_at,
+                 Attendance.id.label("mark"), LeaveApplication.id.label("leave_id"))
+        .outerjoin(Attendance, and_(Attendance.batch_id == r.batch_id,
+                   Attendance.learner_id == r.learner_id, Attendance.attendance_date == day))
+        .outerjoin(LeaveApplication, and_(
+            LeaveApplication.batch_id == r.batch_id, LeaveApplication.learner_id == r.learner_id,
+            LeaveApplication.status == "Approved", LeaveApplication.leave_type == "Full Day",
+            LeaveApplication.from_date <= day, LeaveApplication.to_date >= day))
+        .subquery()
     )
-    leave_counts = dict(
-        db.query(LeaveApplication.batch_id, func.count(func.distinct(LeaveApplication.learner_id)))
-        .filter(
-            LeaveApplication.batch_id.in_(bids),
-            LeaveApplication.status == "Approved",
-            LeaveApplication.leave_type == "Full Day",
-            LeaveApplication.from_date <= day,
-            LeaveApplication.to_date >= day,
-        )
-        .group_by(LeaveApplication.batch_id)
-        .all()
-    )
-    last_submitted = dict(
-        db.query(Attendance.batch_id, func.max(Attendance.updated_at))
-        .filter(Attendance.batch_id.in_(bids), Attendance.attendance_date == day)
-        .group_by(Attendance.batch_id)
-        .all()
-    )
+    c = coverage.c
+    totals = {row[0]: row[1:] for row in db.query(
+        c.batch_id, func.count(func.distinct(c.learner_id)),
+        func.count(func.distinct(c.mark)), func.count(func.distinct(c.leave_id)),
+        func.count(func.distinct(case((and_(c.mark.is_(None), c.leave_id.is_(None)), c.learner_id)))),
+        func.max(c.updated_at),
+    ).group_by(c.batch_id)}
 
     items = []
     counts = {"completed": 0, "incomplete": 0, "pending": 0}
     for b in batches:
-        eligible = eligible_counts.get(b.id, 0)
-        recorded = marked_counts.get(b.id, 0)
-        approved_leave = leave_counts.get(b.id, 0)
-        covered = min(eligible, recorded) if eligible else recorded
-        missing = max(0, eligible - max(recorded, approved_leave)) if not non_working else 0
-        if non_working:
+        eligible, recorded, approved_leave, missing, updated = totals.get(b.id, (0, 0, 0, 0, None))
+        covered = eligible - missing
+        if day > academy_today():
+            status = "Upcoming"
+            missing = 0
+        elif non_working:
             status = "Non-Working Day"
-        elif starts is not None and day < starts.get(b.id, day):
-            status = "Before Assignment"
+            missing = 0
         elif eligible == 0:
             status = "No Eligible Learners"
         elif missing == 0:
             status = "Completed"
             counts["completed"] += 1
-        elif recorded > 0:
+        elif covered > 0:
             status = "Incomplete"
             counts["incomplete"] += 1
         else:
             status = "Pending"
             counts["pending"] += 1
 
-        pct = round(100 * covered / eligible, 2) if eligible and not non_working else None
+        pct = round(100 * covered / eligible, 2) if eligible and not non_working and day <= academy_today() else None
         items.append({
             "batch_id": b.id,
             "batch_code": b.batch_code,
@@ -121,7 +114,7 @@ def submission_tracker(
             "approved_leave_count": approved_leave,
             "missing_count": missing,
             "completion_percentage": pct,
-            "last_updated_at": last_submitted[b.id].isoformat() if b.id in last_submitted and last_submitted[b.id] else None,
+            "last_updated_at": updated.isoformat() if updated else None,
         })
 
     return {
@@ -146,66 +139,46 @@ def activity_centre(
     db: Session = Depends(get_db),
 ):
     """Authorized Admin activity feed: attendance corrections and leave decisions (no sensitive secrets)."""
-    events: list[dict] = []
-    q_norm = search.strip().lower()
-
-    if event_type in ("", "attendance_correction"):
-        att_rows = (
-            db.query(AttendanceAuditLog, Attendance, Learner, Batch, User)
-            .join(Attendance, AttendanceAuditLog.attendance_id == Attendance.id)
-            .join(Learner, Attendance.learner_id == Learner.id)
-            .join(Batch, Attendance.batch_id == Batch.id)
-            .join(User, AttendanceAuditLog.changed_by == User.id)
-            .order_by(AttendanceAuditLog.changed_at.desc(), AttendanceAuditLog.id.desc())
-            .limit(300)
-            .all()
-        )
-        for log, att, lrn, b, actor in att_rows:
-            item = {
-                "event_id": f"att-{log.id}",
-                "event_type": "attendance_correction",
-                "category": "Attendance",
-                "actor": actor.username,
-                "action": f"{log.old_status or 'New'} → {log.new_status}",
-                "target": f"{lrn.full_name} ({lrn.learner_code})",
-                "batch_name": b.batch_name,
-                "record_date": att.attendance_date.isoformat(),
-                "reason": log.reason or "-",
-                "timestamp": log.changed_at.isoformat(),
-            }
-            if not q_norm or q_norm in f"{item['actor']} {item['target']} {item['batch_name']} {item['reason']} {item['action']}".lower():
-                events.append(item)
-
-    if event_type in ("", "leave_decision"):
-        lv_rows = (
-            db.query(LeaveApproval, LeaveApplication, Learner, Batch, User)
-            .join(LeaveApplication, LeaveApproval.leave_application_id == LeaveApplication.id)
-            .join(Learner, LeaveApplication.learner_id == Learner.id)
-            .join(Batch, LeaveApplication.batch_id == Batch.id)
-            .join(User, LeaveApproval.acted_by == User.id)
-            .order_by(LeaveApproval.acted_at.desc(), LeaveApproval.id.desc())
-            .limit(300)
-            .all()
-        )
-        for ap, lv, lrn, b, actor in lv_rows:
-            item = {
-                "event_id": f"lv-{ap.id}",
-                "event_type": "leave_decision",
-                "category": "Leave",
-                "actor": actor.username,
-                "action": ap.action,
-                "target": f"{lrn.full_name} ({lrn.learner_code})",
-                "batch_name": b.batch_name,
-                "record_date": f"{lv.from_date.isoformat()} to {lv.to_date.isoformat()}",
-                "reason": ap.remarks or lv.reason,
-                "timestamp": ap.acted_at.isoformat(),
-            }
-            if not q_norm or q_norm in f"{item['actor']} {item['target']} {item['batch_name']} {item['reason']} {item['action']}".lower():
-                events.append(item)
-
-    events.sort(key=lambda e: e["timestamp"], reverse=True)
-    total = len(events)
-    page_items = events[offset : offset + limit]
+    log, att = AttendanceAuditLog, Attendance
+    ap, lv = LeaveApproval, LeaveApplication
+    target = Learner.full_name + " (" + Learner.learner_code + ")"
+    corrections = (
+        db.query(literal("attendance_correction").label("kind"), log.id.label("seq"),
+                 User.username.label("actor"), target.label("target"), Batch.batch_name.label("batch_name"),
+                 (func.coalesce(log.old_status, "New") + " \u2192 " + log.new_status).label("action"),
+                 cast(att.attendance_date, String).label("record_date"),
+                 func.coalesce(log.reason, "-").label("reason"), log.changed_at.label("stamp"))
+        .select_from(log).join(att, log.attendance_id == att.id)
+        .join(Learner, att.learner_id == Learner.id).join(Batch, att.batch_id == Batch.id)
+        .join(User, log.changed_by == User.id)
+    )
+    decisions = (
+        db.query(literal("leave_decision"), ap.id, User.username, target, Batch.batch_name,
+                 ap.action, cast(lv.from_date, String) + " to " + cast(lv.to_date, String),
+                 func.coalesce(func.nullif(ap.remarks, ""), lv.reason), ap.acted_at)
+        .select_from(ap).join(lv, ap.leave_application_id == lv.id)
+        .join(Learner, lv.learner_id == Learner.id).join(Batch, lv.batch_id == Batch.id)
+        .join(User, ap.acted_by == User.id)
+    )
+    feed = corrections.union_all(decisions).subquery()
+    c = feed.c
+    events = db.query(feed)
+    if event_type:
+        events = events.filter(c.kind == event_type)
+    if search.strip():
+        events = events.filter(or_(*(func.lower(field).contains(search.strip().lower(), autoescape=True)
+                                   for field in (c.actor, c.target, c.batch_name, c.action, c.reason))))
+    total = events.count()
+    page_items = []
+    for row in events.order_by(c.stamp.desc(), c.kind, c.seq.desc()).offset(offset).limit(limit):
+        correction = row.kind == "attendance_correction"
+        page_items.append({
+            "event_id": f"{'att' if correction else 'lv'}-{row.seq}",
+            "event_type": row.kind, "category": "Attendance" if correction else "Leave",
+            "actor": row.actor, "target": row.target, "action": row.action,
+            "batch_name": row.batch_name, "record_date": row.record_date,
+            "reason": row.reason, "timestamp": row.stamp.isoformat(),
+        })
     return {
         "items": page_items,
         "total": total,

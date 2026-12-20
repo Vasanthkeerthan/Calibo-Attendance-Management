@@ -16,11 +16,13 @@ import { useDashboard } from "../../api/dashboard";
 import { ApexChart } from "../../components/ApexChart";
 import { BatchChart, Hero, Tile } from "../../components/Overview";
 import { StatusBadge } from "../../components/StatusBadge";
-import { Failure, Loading } from "../../components/Workspace";
+import { Failure, Loading, usePreference } from "../../components/Workspace";
 import { useAuth } from "../../context/AuthContext";
 
 export function AdminDashboardPage() {
   const { user } = useAuth();
+  const [presenting, present] = useState(false);
+  const [hidden, toggleWidgets] = usePreference(`academy_widgets_hidden_${user?.id}`);
   const { data, error } = useDashboard("admin");
   const [tracker, setTracker] = useState<any>(null);
   const [risk, setRisk] = useState<any>(null);
@@ -48,7 +50,13 @@ export function AdminDashboardPage() {
   return (
     <>
       <div className="page-header dashboard-heading">
-        <h1 className="page-title">Welcome back, {user?.full_name}</h1>
+        <h1 className="page-title">{presenting ? "Academy overview" : `Welcome back, ${user?.full_name}`}</h1>
+        <button type="button" className="btn btn-outline-secondary" onClick={() => present(!presenting)}>
+          {presenting ? "Exit presentation" : "Present overview"}
+        </button>
+        {!presenting && <><button type="button" className="btn btn-outline-secondary" aria-pressed={!hidden} onClick={toggleWidgets}>
+              {hidden ? "Show" : "Hide"} operations widgets
+            </button>
         <Link to="/admin/intelligence" className="btn btn-outline-primary">
           Intelligence
         </Link>
@@ -60,7 +68,7 @@ export function AdminDashboardPage() {
         </Link>
         <Link to="/admin/reports" className="btn btn-primary">
           View Reports
-        </Link>
+        </Link></>}
       </div>
       <div className="bento">
         <Hero title="Academy attendance" rate={kpis.overall_attendance_percentage}>
@@ -154,7 +162,7 @@ export function AdminDashboardPage() {
         </div>
       </div>
 
-      {/* Pending Leaves & Batch Overview */}
+      {!presenting && <>
       <div className="row row-cards">
         <div className="col-lg-7">
           <div className="card">
@@ -243,7 +251,7 @@ export function AdminDashboardPage() {
         </div>
       </div>
 
-      {(tracker || risk) && (
+      {!hidden && (tracker || risk) && (
         <div className="row row-cards mt-3">
           {tracker && (
             <div className="col-lg-6">
@@ -292,6 +300,7 @@ export function AdminDashboardPage() {
           )}
         </div>
       )}
+      </>}
     </>
   );
 }

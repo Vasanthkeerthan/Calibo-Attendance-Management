@@ -1,5 +1,5 @@
 import { IconSend, IconSparkles } from "@tabler/icons-react";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiRequest } from "../api/client";
 
@@ -12,6 +12,7 @@ interface Message {
 }
 
 export function AssistantPanel({ close }: { close: () => void }) {
+  const feed = useRef<HTMLDivElement>(null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -23,6 +24,10 @@ export function AssistantPanel({ close }: { close: () => void }) {
       .then((res) => setSuggestions(res.suggestions))
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight;
+  }, [messages, busy]);
 
   const send = async (text: string) => {
     const q = text.trim();
@@ -86,7 +91,7 @@ export function AssistantPanel({ close }: { close: () => void }) {
           </div>
         )}
 
-        <div className="assistant-feed mb-3" role="log" aria-live="polite">
+        <div ref={feed} className="assistant-feed mb-3" role="log" aria-live="polite">
           {messages.length === 0 ? (
             <p className="text-muted small mb-0">
               Select a suggested question above or ask about attendance, leaves, or batch status.

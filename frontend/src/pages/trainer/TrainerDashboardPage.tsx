@@ -1,3 +1,4 @@
+import { useAuth } from "../../context/AuthContext";
 import { AttendanceRate, CalculationNote } from "../../components/AttendanceRate";
 import {
   IconCalendarEvent,
@@ -14,9 +15,11 @@ import { apiRequest } from "../../api/client";
 import { useDashboard } from "../../api/dashboard";
 import { BatchChart, Hero, Tile } from "../../components/Overview";
 import { StatusBadge } from "../../components/StatusBadge";
-import { Failure, Loading } from "../../components/Workspace";
+import { Failure, Loading, usePreference } from "../../components/Workspace";
 
 export function TrainerDashboardPage() {
+  const { user } = useAuth();
+  const [hidden, toggleWidgets] = usePreference(`academy_widgets_hidden_${user?.id}`);
   const { data, error } = useDashboard("trainer");
   const [tracker, setTracker] = useState<any>(null);
   const [risk, setRisk] = useState<any>(null);
@@ -44,6 +47,9 @@ export function TrainerDashboardPage() {
             <h2 className="page-title">Trainer Dashboard</h2>
           </div>
           <div className="col-auto ms-auto d-flex flex-wrap gap-2">
+            <button type="button" className="btn btn-outline-secondary" aria-pressed={!hidden} onClick={toggleWidgets}>
+              {hidden ? "Show" : "Hide"} operations widgets
+            </button>
             <Link to="/trainer/intelligence" className="btn btn-outline-primary">
               Intelligence
             </Link>
@@ -143,7 +149,7 @@ export function TrainerDashboardPage() {
         </div>
       </div>
 
-      {(tracker || risk) && (
+      {!hidden && (tracker || risk) && (
         <div className="row row-cards mt-3">
           {tracker && (
             <div className="col-lg-6">

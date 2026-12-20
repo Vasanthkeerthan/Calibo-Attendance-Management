@@ -6,7 +6,8 @@ import { Dialog, localDate, notify, reportError } from "../../components/Workspa
 import type { Batch } from "../../types";
 
 export function AdminAttendancePage() {
-  const [tab, setTab] = useState<"records" | "mark" | "audit">("records");
+  const [tab, setTab] = useState<"records" | "mark" | "audit">(new URLSearchParams(location.search).has("batch_id") ? "mark" : "records");
+  const params = new URLSearchParams(location.search);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [batchId, setBatchId] = useState("");
   const [filterDate, setFilterDate] = useState("");
@@ -24,7 +25,10 @@ export function AdminAttendancePage() {
 
   // Manual marking state
   const [markBatchId, setMarkBatchId] = useState("");
-  const [markDate, setMarkDate] = useState(localDate());
+  const [markDate, setMarkDate] = useState(() => {
+    const day = params.get("date") || "";
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : localDate();
+  });
   const [sheet, setSheet] = useState<any>(null);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
@@ -35,6 +39,7 @@ export function AdminAttendancePage() {
   const [corrReason, setCorrReason] = useState("");
 
   // Import modal
+  const importVersion = useRef(0);
   const [importOpen, setImportOpen] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importPreview, setImportPreview] = useState<any>(null);
@@ -44,7 +49,7 @@ export function AdminAttendancePage() {
     apiRequest<Batch[]>("/api/batches")
       .then((bs) => {
         setBatches(bs);
-        if (bs[0]) setMarkBatchId((current) => current || String(bs[0].id));
+        if (bs[0]) setMarkBatchId((current) => current || String(bs.find(b => String(b.id) === params.get("batch_id"))?.id ?? bs[0].id));
       })
       .catch(reportError);
   }, []);
@@ -163,19 +168,22 @@ export function AdminAttendancePage() {
 
   const handlePreviewImport = async () => {
     if (!importFile) return;
+    const version = ++importVersion.current;
     setImportResult(null);
     const fd = new FormData();
     fd.append("file", importFile);
     const res = await apiRequest("/api/attendance/import-preview", { method: "POST", body: fd });
-    setImportPreview(res);
+    if (version === importVersion.current) setImportPreview(res);
   };
 
   const handleImport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!importFile) return;
+    if (!importFile || importPreview?.can_import === false) return;
+    const version = ++importVersion.current;
     const fd = new FormData();
     fd.append("file", importFile);
     const res = await apiRequest("/api/attendance/import", { method: "POST", body: fd });
+    if (version !== importVersion.current) return;
     setImportResult(res);
     setImportPreview(null);
     loadHistory(historyPage).catch(reportError);
@@ -194,6 +202,9 @@ export function AdminAttendancePage() {
               className="btn btn-outline-primary"
               onClick={() => {
                 setImportResult(null);
+                importVersion.current++;
+                setImportFile(null);
+                setImportPreview(null);
                 setImportOpen(true);
               }}
             >
@@ -679,6 +690,7 @@ export function AdminAttendancePage() {
                   accept=".xlsx,.csv"
                   className="form-control"
                   onChange={(e) => {
+                    importVersion.current++;
                     setImportFile(e.target.files?.[0] || null);
                     setImportPreview(null);
                     setImportResult(null);
@@ -732,7 +744,7 @@ export function AdminAttendancePage() {
                 >
                   Preview & Validate
                 </button>
-                <button type="submit" className="btn btn-primary" disabled={!importFile}>
+                <button type="submit" className="btn btn-primary" disabled={!importFile || importPreview?.can_import === false}>
                   Upload & Import
                 </button>
               </div>

@@ -25,7 +25,7 @@ export function OperationsPage() {
     setLoading(true);
     setError("");
     if (tab === "tracker") {
-      apiRequest(`/api/operations/submission-tracker?target_date=${targetDate}`)
+      apiRequest(`/api/operations/submission-tracker?target_date=${targetDate || localDate()}`)
         .then((res) => {
           if (active) setTracker(res);
         })
@@ -61,6 +61,7 @@ export function OperationsPage() {
   const syncAlerts = async () => {
     try {
       const res = await apiRequest<{ created: number }>("/api/notifications/sync-alerts", { method: "POST" });
+      window.dispatchEvent(new Event("academy-notifications"));
       notify(res.created ? `Created ${res.created} submission alert(s)` : "All submission alerts are already up to date");
     } catch (e) {
       reportError(e);
@@ -82,11 +83,12 @@ export function OperationsPage() {
                   type="date"
                   aria-label="Target date"
                   className="form-control w-auto"
+                  max={localDate()}
                   value={targetDate}
                   onChange={(e) => setTargetDate(e.target.value)}
                 />
                 <button type="button" className="btn btn-outline-primary" onClick={syncAlerts}>
-                  <IconRefresh size={16} className="me-1" /> Sync Missing Alerts
+                  <IconRefresh size={16} className="me-1" /> Sync today's alerts
                 </button>
               </>
             )}
@@ -176,9 +178,9 @@ export function OperationsPage() {
                         <td data-label="Missing">{b.missing_count}</td>
                         <td data-label="Completeness">{b.completion_percentage == null ? "N/A" : `${b.completion_percentage}%`}</td>
                         <td data-label="Action">
-                          <Link to={isAdmin ? "/admin/attendance" : "/trainer/mark-attendance"} className="btn btn-sm btn-outline-primary">
+                          {b.missing_count > 0 && <Link to={`${isAdmin ? "/admin/attendance" : "/trainer/mark-attendance"}?batch_id=${b.batch_id}&date=${tracker.date}`} className="btn btn-sm btn-outline-primary">
                             Mark
-                          </Link>
+                          </Link>}
                         </td>
                       </tr>
                     ))

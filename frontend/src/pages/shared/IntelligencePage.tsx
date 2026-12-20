@@ -460,7 +460,7 @@ export function IntelligencePage() {
                             <td data-label="Late"><span className="badge bg-yellow-lt text-yellow">{r.late_days}</span></td>
                             <td data-label="On-Time %">{r.on_time_rate == null ? "N/A" : `${r.on_time_rate}%`}</td>
                             <td data-label="360°">
-                              <Link to={`${base}/learners/${r.learner_id}`} className="btn btn-sm btn-outline-primary">
+                              <Link aria-label={`Open Learner 360 profile for ${r.full_name}`} to={`${base}/learners/${r.learner_id}`} className="btn btn-sm btn-outline-primary">
                                 <IconExternalLink size={15} />
                               </Link>
                             </td>

@@ -100,14 +100,6 @@ def _monthly_buckets(by_date_counts: dict[date, Counter]) -> list[dict[str, Any]
     return result
 
 
-def _collect_learner_day_series(period: Period) -> dict[tuple[int, int], list[tuple[date, str]]]:
-    """Build per-(learner_id, batch_id) chronological status series using Period's internal maps?
-    Notice Period only populates self.days when learner_id is set or start == end.
-    So for cohort analysis we use a lightweight scoped pass on already fetched boundaries.
-    """
-    return {}
-
-
 def build_risk_review(
     db: Session,
     user: User,
@@ -123,94 +115,13 @@ def build_risk_review(
 ) -> dict[str, Any]:
     ref = today or academy_today()
     start, end = _default_range(start_date, end_date, days=60, today=ref)
-    period = Period(db, user, start, end, batch_id=batch_id, today=ref)
-
-    # Fetch chronological statuses for exact consecutive-absence & trend-drop detection.
-    # Reuse period.batches and period.holidays; strictly enforce trainer start dates and link intervals.
-    pair_statuses: dict[tuple[int, int], list[tuple[date, str]]] = defaultdict(list)
-    if period.batches and start <= period.through and period.members:
-        scope_ids = list(period.batches.keys())
-        trainer_starts_map = authorized_starts(db, user, batch_id) if user.role == "trainer" else {}
-        marks_q = db.query(
-            Attendance.learner_id, Attendance.batch_id, Attendance.attendance_date, Attendance.status
-        ).filter(
-            Attendance.batch_id.in_(scope_ids),
-            Attendance.attendance_date.between(start, period.through),
-        )
-        leaves_q = db.query(
-            LeaveApplication.learner_id,
-            LeaveApplication.batch_id,
-            LeaveApplication.from_date,
-            LeaveApplication.to_date,
-            LeaveApplication.status,
-            LeaveApplication.leave_type,
-        ).filter(
-            LeaveApplication.batch_id.in_(scope_ids),
-            LeaveApplication.status.in_(["Approved", "Pending"]),
-            LeaveApplication.from_date <= period.through,
-            LeaveApplication.to_date >= start,
-        )
-        if user.role == "trainer":
-            from sqlalchemy import and_, or_
-            marks_q = marks_q.filter(or_(*(
-                and_(Attendance.batch_id == b, Attendance.attendance_date >= first)
-                for b, first in trainer_starts_map.items()
-            )))
-            leaves_q = leaves_q.filter(or_(*(
-                and_(LeaveApplication.batch_id == b, LeaveApplication.from_date >= first)
-                for b, first in trainer_starts_map.items()
-            )))
-        marks = {(r.learner_id, r.batch_id, r.attendance_date): r.status for r in marks_q}
-        leave_days: dict[tuple[int, int, date], str] = {}
-        for row in leaves_q:
-            label = (
-                "Pending Leave"
-                if row.status == "Pending"
-                else ("Half Day" if row.leave_type == "Half Day" else "On Leave")
-            )
-            for d in dates(max(start, row.from_date), min(period.through, row.to_date)):
-                key = (row.learner_id, row.batch_id, d)
-                if label != "Pending Leave" or key not in leave_days:
-                    leave_days[key] = label
-
-        # Fetch exact assignment intervals to exclude unassigned gaps
-        links_map: dict[tuple[int, int], list[tuple[date, date]]] = defaultdict(list)
-        for link in db.query(LearnerBatch).filter(
-            LearnerBatch.batch_id.in_(scope_ids),
-            LearnerBatch.assigned_date <= period.through,
-            LearnerBatch.end_date.is_(None) | (LearnerBatch.end_date >= start),
-        ):
-            links_map[(link.learner_id, link.batch_id)].append(
-                (link.assigned_date, link.end_date or period.through)
-            )
-
-        for (lid, bid), learner in period.members.items():
-            batch = period.batches[bid]
-            t_start = trainer_starts_map.get(bid, date.min)
-            intervals = links_map.get((lid, bid), [])
-            seen_days: set[date] = set()
-            for a_start, a_end in intervals:
-                first = max(start, learner.joining_date, batch.start_date, a_start, t_start)
-                last = min(period.through, batch.end_date, a_end)
-                for d in dates(first, last):
-                    if d in seen_days or d.weekday() in period.non_working_weekdays or d in period.holidays:
-                        continue
-                    seen_days.add(d)
-                    key = (lid, bid, d)
-                    if key in leave_days:
-                        st = leave_days[key]
-                    elif key in marks:
-                        st = "Review" if marks[key] == "On Leave" else marks[key]
-                    else:
-                        st = "Unmarked"
-                    pair_statuses[(lid, bid)].append((d, st))
-            pair_statuses[(lid, bid)].sort(key=lambda item: item[0])
+    period = Period(db, user, start, end, batch_id=batch_id, today=ref, collect_series=True)
 
     learners_review = []
     batch_concerns: dict[int, int] = defaultdict(int)
     for (lid, bid), learner in period.members.items():
         summary = period.summary(period.by_pair[lid, bid])
-        series = pair_statuses.get((lid, bid), [])
+        series = sorted(period.series[lid, bid])
         max_consec_absent = _consecutive_absent(series)
 
         # Split chronological working days into earlier and recent halves for trend check

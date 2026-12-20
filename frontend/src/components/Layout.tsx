@@ -24,7 +24,7 @@ import {
   IconUsers,
   IconUsersGroup,
 } from "@tabler/icons-react";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { apiRequest } from "../api/client";
 import { useAuth } from "../context/AuthContext";
@@ -67,14 +67,18 @@ export function Layout() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
 
+  const noticeVersion = useRef(0);
   const loadNotifications = async () => {
+    const version = ++noticeVersion.current;
+    const params = new URLSearchParams({ category: notifCat, unread_only: String(unread) });
     try {
-      const res = await apiRequest<{ unread_count: number; items: NotificationItem[] }>("/api/notifications");
+      const res = await apiRequest<{ unread_count: number; items: NotificationItem[] }>(`/api/notifications?${params}`);
+      if (version !== noticeVersion.current) return;
       fail("");
       setNotifications(res.items);
       setUnreadCount(res.unread_count);
     } catch {
-      fail("Unable to load notifications");
+      if (version === noticeVersion.current) fail("Unable to load notifications");
     }
   };
 
@@ -83,19 +87,25 @@ export function Layout() {
       setLiveResults(null);
       return;
     }
+    let active = true;
+    setLiveResults(null);
     const t = setTimeout(() => {
       apiRequest<{ learners: any[]; batches: any[]; trainers: any[] }>(`/api/operations/search?q=${encodeURIComponent(query.trim())}`)
-        .then(setLiveResults)
-        .catch(() => setLiveResults(null));
+        .then(result => active && setLiveResults(result))
+        .catch(() => active && setLiveResults(null));
     }, 200);
-    return () => clearTimeout(t);
+    return () => { active = false; clearTimeout(t); };
   }, [panel, query, user?.role]);
 
   useEffect(() => {
     loadNotifications();
     const timer = setInterval(() => !document.hidden && loadNotifications(), 30000);
-    return () => clearInterval(timer);
-  }, []);
+    window.addEventListener("academy-notifications", loadNotifications);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("academy-notifications", loadNotifications);
+    };
+  }, [notifCat, unread, user?.id]);
 
   const markRead = async (id: number) => {
     await apiRequest(`/api/notifications/${id}/read`, { method: "POST" });
@@ -314,7 +324,7 @@ export function Layout() {
               ) : (
                 <div className="choices">
                   {panel === "Search" && (
-                    <input
+                    <input maxLength={80}
                       className="form-control"
                       aria-label="Find a page"
                       placeholder="Find a page…"

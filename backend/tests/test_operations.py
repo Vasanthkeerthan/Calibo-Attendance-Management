@@ -117,6 +117,11 @@ def test_operations_tracker_activity_search_and_notifications(tmp_path):
         assert ra.status_code == 200
         assert ra.json()["total"] == 2
 
+        filtered = client.get("/api/operations/activity-centre?search=Corrected", headers=ctx["adm_hdr"]).json()
+        assert filtered["total"] == 1
+        assert filtered["items"][0]["event_type"] == "attendance_correction"
+        assert client.get("/api/operations/activity-centre?offset=1&limit=1", headers=ctx["adm_hdr"]).json()["total"] == 2
+
         # Scoped search: Trainer cannot see Bob Beta (b2); Learner gets empty
         st = client.get("/api/operations/search?q=Beta", headers=ctx["trn_hdr"]).json()
         assert st["learners"] == [] and st["batches"] == []
@@ -168,6 +173,65 @@ def test_attendance_import_preview_dry_run(tmp_path):
         assert data["error_count"] == 1
         assert data["can_import"] is False
         assert data["preview"][0]["action"] == "Update"
+    finally:
+        app.dependency_overrides.clear()
+        ctx["eng"].dispose()
+
+
+def test_tracker_coverage_and_assignment_boundary(tmp_path):
+    from app.routers.operations import submission_tracker
+
+    ctx = _setup(tmp_path)
+    day = ctx["workday"]
+    try:
+        with ctx["Session"]() as db:
+            trainer = db.query(User).filter_by(role="trainer").one()
+            admin = db.query(User).filter_by(role="admin").one()
+            alpha = db.query(Batch).filter_by(batch_name="Alpha").one()
+            bob = db.query(Learner).filter_by(learner_code="LRN-002").one()
+            db.query(LearnerBatch).filter_by(learner_id=bob.id).one().batch_id = alpha.id
+            leave = db.query(LeaveApplication).one()
+            leave.from_date = leave.to_date = day
+            leave.learner_id = bob.id
+            db.flush()
+            row = submission_tracker(day, admin, db)["batches"][0]
+            assert row["recorded_count"] == row["approved_leave_count"] == 1
+            assert row["completion_percentage"] == 100 and row["missing_count"] == 0
+            leave.learner_id = db.query(Attendance).one().learner_id
+            db.flush()
+            assert submission_tracker(day, trainer, db)["batches"][0]["missing_count"] == 1
+            db.query(TrainerBatch).one().assigned_at = datetime.combine(day, datetime.min.time())
+            db.flush()
+            assert submission_tracker(day - timedelta(days=1), trainer, db)["batches"] == []
+            assert submission_tracker(academy_today() + timedelta(days=1), admin, db)["batches"][0]["missing_count"] == 0
+    finally:
+        ctx["eng"].dispose()
+
+
+def test_atomic_learner_preview_and_import(tmp_path):
+    ctx = _setup(tmp_path)
+
+    def override():
+        with ctx["Session"]() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = override
+    try:
+        client = TestClient(app)
+        headers = "full_name,email,mobile,batch_name,joining_date,password"
+        row = "New Student,new@example.com,9000000000,Alpha,2026-12-01,Synthetic123!"
+
+        def upload(rows, path="import", role="adm"):
+            data = chr(10).join([headers, *rows])
+            return client.post(f"/api/learners/{path}", headers=ctx[role + "_hdr"],
+                               files={"file": ("learners.csv", data, "text/csv")})
+
+        assert upload([row], "import-preview", "trn").status_code == 403
+        preview = upload([row], "import-preview")
+        assert preview.json()["can_import"] and "Synthetic123!" not in preview.text
+        invalid = upload([row, row, row.replace("2026-12-01", "bad")]).json()
+        assert invalid["created"] == 0 and invalid["error_count"] == 2
+        assert upload([row]).json()["created"] == 1
     finally:
         app.dependency_overrides.clear()
         ctx["eng"].dispose()

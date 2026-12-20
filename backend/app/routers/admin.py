@@ -861,40 +861,63 @@ async def import_learners(
     db: Session = Depends(get_db),
 ):
     rows = await read_sheet(file)
-    created = 0
-    errors: list[str] = []
+    return _process_learner_import(db, rows, preview=False)
+
+
+@router.post("/api/learners/import-preview")
+async def preview_learners(
+    file: UploadFile = File(...),
+    _: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    return _process_learner_import(db, await read_sheet(file), preview=True)
+
+
+def _process_learner_import(db, rows, *, preview):
+    # Validate all rows before hashing credentials or creating accounts.
+    staged, errors = [], []
+    seen, usernames = set(), set()
     for idx, row in enumerate(rows, start=2):
-        full_name = row.get("full_name", "")
-        email = row.get("email", "").lower()
-        mobile = row.get("mobile", "") or "+91-0000000000"
-        batch_name = row.get("batch_name", "")
-        joining_str = row.get("joining_date", "") or academy_today().isoformat()
-        password = row.get("password", "")
-        if len(password) < 6 or len(password.encode()) > 72:
-            errors.append(f"Row {idx}: supply a password of 6 or more characters and at most 72 bytes")
+        name = row.get("batch_name")
+        batches = db.query(Batch).filter(Batch.batch_name == name).limit(2).all() if name else []
+        if name and len(batches) != 1:
+            errors.append(f"Row {idx}: batch not found or ambiguous")
             continue
-
-        if not full_name or not email:
-            errors.append(f"Row {idx}: full_name and email are required")
-            continue
-        if db.query(User).filter(User.email == email).first():
-            errors.append(f"Row {idx}: email '{email}' already exists")
-            continue
-
-        batch = db.query(Batch).filter(Batch.batch_name == batch_name).first() if batch_name else None
-        if batch_name and not batch:
-            errors.append(f"Row {idx}: batch '{batch_name}' not found")
-            continue
-
+        batch = batches[0] if batches else None
         try:
-            j_date = date.fromisoformat(joining_str[:10])
+            learner = LearnerCreate(
+                full_name=row.get("full_name"), email=row.get("email", "").lower(),
+                mobile=row.get("mobile"), password=row.get("password"),
+                joining_date=date.fromisoformat(row.get("joining_date", "")),
+            )
         except ValueError:
-            j_date = academy_today()
+            errors.append(f"Row {idx}: check name, email, mobile, password and joining date")
+            continue
+        email = learner.email
+        if len(email) > 191 or len(learner.password.encode()) > 72:
+            errors.append(f"Row {idx}: email or password exceeds storage limits")
+            continue
+        if email in seen or db.query(User.id).filter(User.email == email).first():
+            errors.append(f"Row {idx}: duplicate email")
+            continue
+        seen.add(email)
+        base = email.split("@")[0][:64]
+        username = base
+        suffix = idx
+        while username in usernames or db.query(User.id).filter(User.username == username).first():
+            username = f"{base[:52]}_{suffix}"
+            suffix += 1
+        usernames.add(username)
+        staged.append((learner, batch, username))
 
-        username = email.split("@")[0]
-        if db.query(User).filter(User.username == username).first():
-            username = f"{username}_{idx}"
+    if preview or errors:
+        return {"created": 0, "valid_count": len(staged), "error_count": len(errors),
+                "can_import": bool(staged) and not errors, "errors": errors[:50]}
 
+    created = 0
+    for learner, batch, username in staged:
+        email, password = learner.email, learner.password
+        full_name, mobile, j_date = learner.full_name, learner.mobile, learner.joining_date
         usr = User(
             username=username,
             email=email,

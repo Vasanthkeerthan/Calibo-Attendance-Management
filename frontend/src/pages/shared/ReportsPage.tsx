@@ -149,6 +149,10 @@ export function ReportsPage() {
             }[reportType]
           }
         </h1>
+        <p>
+          {reportType === "daily" ? reportDate : reportType === "weekly" ? `Week starting ${weekStart}` : `${year}-${month.padStart(2, "0")}`}
+          {["daily", "weekly", "monthly"].includes(reportType) && batchId && ` · ${batches.find(b => String(b.id) === batchId)?.batch_name ?? ""}`}
+        </p>
         {reportType !== "individual" && list.query && <p>Filtered by “{list.query}”</p>}
       </header>
       <div className="page-header mb-3">
@@ -156,14 +160,14 @@ export function ReportsPage() {
           <div className="col">
             <h2 className="page-title">Reports & Analytics</h2>
           </div>
-          <div className="col-auto ms-auto d-flex gap-2">
+          <div className="col-auto ms-auto d-flex flex-wrap gap-2">
             <button
               type="button"
               className="btn btn-outline-secondary"
               disabled={!reportData}
               onClick={() => window.print()}
             >
-              <IconPrinter size={16} className="me-1" /> Print
+              <IconPrinter size={16} className="me-1" /> Print / Save PDF
             </button>
             <button
               type="button"

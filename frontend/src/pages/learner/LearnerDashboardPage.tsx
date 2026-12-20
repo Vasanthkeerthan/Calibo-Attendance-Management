@@ -1,3 +1,4 @@
+import { useAuth } from "../../context/AuthContext";
 import { CalculationNote } from "../../components/AttendanceRate";
 import { IconCalendarEvent, IconCheck, IconClock, IconFlame, IconUserOff } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
@@ -7,9 +8,11 @@ import { useDashboard } from "../../api/dashboard";
 import { ApexChart } from "../../components/ApexChart";
 import { Hero, Tile } from "../../components/Overview";
 import { StatusBadge } from "../../components/StatusBadge";
-import { Failure, Loading } from "../../components/Workspace";
+import { Failure, Loading, usePreference } from "../../components/Workspace";
 
 export function LearnerDashboardPage() {
+  const { user } = useAuth();
+  const [hidden, toggleWidgets] = usePreference(`academy_widgets_hidden_${user?.id}`);
   const { data, error } = useDashboard("learner");
   const [commitment, setCommitment] = useState<any>(null);
 
@@ -32,6 +35,9 @@ export function LearnerDashboardPage() {
             <h2 className="page-title">Welcome, {learner.full_name}</h2>
           </div>
           <div className="col-auto ms-auto d-flex flex-wrap gap-2">
+            <button type="button" className="btn btn-outline-secondary" aria-pressed={!hidden} onClick={toggleWidgets}>
+              {hidden ? "Show" : "Hide"} commitment widgets
+            </button>
             <Link to="/learner/commitment" className="btn btn-outline-primary">
               <IconFlame size={16} className="me-1" /> My Commitment
             </Link>
@@ -65,7 +71,7 @@ export function LearnerDashboardPage() {
           icon={<IconCalendarEvent />}
         />
       </div>
-      {commitment && (
+      {!hidden && commitment && (
         <div className="alert alert-success d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
           <div>
             <strong>

@@ -4,7 +4,7 @@ Uses validated backend queries and the centralized Period calculation engine.
 Does NOT use external LLMs, paid APIs, or unrestricted SQL generation.
 Never computes absence allowances, bunk budgets, or attendance manipulation advice.
 """
-from datetime import timedelta
+from collections import Counter
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -93,7 +93,7 @@ def ask_assistant(db: Session, user: User, question: str) -> dict[str, Any]:
                 "Calibo AI Academy encourages attending every scheduled class regularly and on time. "
                 "I cannot calculate how many classes you can skip or provide absence allowances. "
                 "If you have a genuine reason for absence, please submit an advance leave request through the official Leave workflow.",
-                source="Calibo Attendance Policy",
+                source="Attendance guidance",
                 links=[
                     {"label": "Apply for Leave", "to": "/learner/apply-leave"},
                     {"label": "My Commitment Hub", "to": "/learner/commitment"},
@@ -102,7 +102,7 @@ def ask_assistant(db: Session, user: User, question: str) -> dict[str, Any]:
         return _reply(
             "This assistant does not calculate absence allowances, bunk plans, or perform automatic attendance modifications. "
             "Use the authorized attendance correction and leave review workflows for any official updates.",
-            source="Calibo Attendance Policy",
+            source="Attendance guidance",
         )
 
     # --- LEARNER ---
@@ -114,26 +114,20 @@ def ask_assistant(db: Session, user: User, question: str) -> dict[str, Any]:
         period_str = f"{s['period']['start']} to {s['period']['elapsed_through'] or s['period']['end']}"
 
         if "leave" in q_lower or "pending" in q_lower or "approved" in q_lower or "rejected" in q_lower:
-            leaves = (
-                db.query(LeaveApplication)
-                .filter(LeaveApplication.learner_id == user.learner_profile.id)
-                .order_by(LeaveApplication.submitted_at.desc())
-                .limit(5)
-                .all()
-            )
-            pending_cnt = sum(1 for l in leaves if l.status == "Pending")
-            if not leaves:
+            leaves = db.query(LeaveApplication).filter_by(learner_id=user.learner_profile.id)
+            latest = leaves.order_by(LeaveApplication.submitted_at.desc(), LeaveApplication.id.desc()).first()
+            pending_cnt = leaves.filter_by(status="Pending").count()
+            if not latest:
                 msg = "You have no leave applications on record."
             else:
-                latest = leaves[0]
                 msg = (
-                    f"You have {pending_cnt} pending leave request(s) in your recent applications. "
+                    f"You have {pending_cnt} pending leave request(s). "
                     f"Your latest request ({latest.leave_type}, {latest.from_date} to {latest.to_date}) is currently {latest.status}."
                 )
             return _reply(
                 msg,
                 source="Leave Applications",
-                data_period="Recent applications",
+                data_period="All applications",
                 links=[
                     {"label": "My Leave Applications", "to": "/learner/leaves"},
                     {"label": "Apply for Leave", "to": "/learner/apply-leave"},
@@ -141,9 +135,11 @@ def ask_assistant(db: Session, user: User, question: str) -> dict[str, Any]:
             )
 
         if "late" in q_lower or "punctual" in q_lower:
+            rate = commitment["punctuality"]["on_time_rate"]
+            punctuality = f"{rate}%" if rate is not None else "N/A"
             return _reply(
                 f"You have been recorded as Late on {s['late_days']} day(s) and Present on time on {s['present_days']} day(s). "
-                f"Your on-time rate among attended sessions is {commitment['punctuality']['on_time_rate'] if commitment['punctuality']['on_time_rate'] is not None else 'N/A'}%.",
+                f"Your on-time rate among attended sessions is {punctuality}.",
                 source="Attendance Calculation Engine",
                 data_period=period_str,
                 links=[{"label": "My Commitment", "to": "/learner/commitment"}],
@@ -176,7 +172,7 @@ def ask_assistant(db: Session, user: User, question: str) -> dict[str, Any]:
 
         rate_txt = f"{s['attendance_percentage']}%" if s["attendance_percentage"] is not None else "N/A"
         return _reply(
-            f"Your current verified attendance is {rate_txt} ({s['calculation_status']}) — "
+            f"Your current attendance is {rate_txt} ({s['calculation_status']}) — "
             f"{s['attended_days']} attended out of {s['countable_working_days'] if s['countable_working_days'] is not None else 'N/A'} countable days "
             f"({s['present_days']} Present, {s['late_days']} Late, {s['absent_days']} Absent, {s['approved_leave_days']} Approved Leave).",
             source="Attendance Calculation Engine",
@@ -188,7 +184,7 @@ def ask_assistant(db: Session, user: User, question: str) -> dict[str, Any]:
         )
 
     # --- ADMIN & TRAINER ---
-    if "leave" in q_lower or "pending" in q_lower:
+    if "leave" in q_lower or ("pending" in q_lower and "attendance" not in q_lower):
         q_lv = scoped_records(db.query(LeaveApplication), LeaveApplication, db, user).filter(
             LeaveApplication.status == "Pending"
         )
@@ -200,12 +196,14 @@ def ask_assistant(db: Session, user: User, question: str) -> dict[str, Any]:
             links=[{"label": "Review Leave Requests", "to": f"{role_prefix}/leaves?status=Pending"}],
         )
 
-    if "submit" in q_lower or "marked" in q_lower or "complete" in q_lower or "not submitted" in q_lower:
+    if "pending" in q_lower or "submit" in q_lower or "marked" in q_lower or "complete" in q_lower or "not submitted" in q_lower:
         tr = submission_tracker(target_date=today, current_user=user, db=db)
         pending_batches = [b["batch_name"] for b in tr["batches"] if b["status"] in ("Pending", "Incomplete")]
         role_prefix = "/admin" if user.role == "admin" else "/trainer"
         if tr["is_non_working_day"]:
             msg = f"{today.isoformat()} is a configured non-working day or holiday."
+        elif not pending_batches and not tr["summary"]["completed"]:
+            msg = "No authorized batches require attendance today."
         elif not pending_batches:
             msg = f"All {tr['summary']['completed']} authorized active batch(es) have completed attendance for {today.isoformat()}."
         else:
@@ -221,11 +219,17 @@ def ask_assistant(db: Session, user: User, question: str) -> dict[str, Any]:
             links=[{"label": "Open Submission Tracker", "to": f"{role_prefix}/operations"}],
         )
 
-    if "review" in q_lower or "risk" in q_lower or "absent" in q_lower or "concern" in q_lower or "attention" in q_lower:
+    if "absence" in q_lower or "review" in q_lower or "risk" in q_lower or "absent" in q_lower or "concern" in q_lower or "attention" in q_lower:
         risk = build_risk_review(db, user, today=today)
         role_prefix = "/admin" if user.role == "admin" else "/trainer"
         flagged_batches = [b["batch_name"] for b in risk["batches"] if b["learners_needing_attention"] > 0]
-        if not risk["learners"]:
+        if "absence" in q_lower or "absent" in q_lower:
+            repeated = [r for r in risk["learners"] if r["absent_days"] >= risk["rules_applied"]["min_absences"]
+                        or r["max_consecutive_absent"] >= risk["rules_applied"]["min_consecutive_absent"]]
+            msg = "Repeated recorded absences for advisory review: " + (
+                ", ".join(f"{r['full_name']} ({r['absent_days']})" for r in repeated[:6]) or "none"
+            )
+        elif not risk["learners"]:
             msg = "No learners in your authorized scope currently trigger the advisory attention rules."
         else:
             top = ", ".join(f"{l['full_name']} ({l['reasons'][0]})" for l in risk["learners"][:3])
@@ -242,7 +246,7 @@ def ask_assistant(db: Session, user: User, question: str) -> dict[str, Any]:
             links=[{"label": "Open Intelligence Hub", "to": f"{role_prefix}/intelligence"}],
         )
 
-    if user.role == "trainer" and ("assigned" in q_lower or "my batch" in q_lower or "which batch" in q_lower):
+    if user.role == "trainer" and "trend" not in q_lower and ("assigned" in q_lower or "my batch" in q_lower or "which batch" in q_lower):
         scope = batch_scope(db, user) or []
         batches = db.query(Batch).filter(Batch.id.in_(scope)).all() if scope else []
         names = ", ".join(f"{b.batch_name} ({b.status})" for b in batches) or "No assigned batches"
@@ -255,6 +259,21 @@ def ask_assistant(db: Session, user: User, question: str) -> dict[str, Any]:
     # Default / summary / trend for Admin or Trainer
     start, end = report_bounds(today.month, today.year, today)
     period = Period(db, user, start, end, today=today)
+    if "trend" in q_lower:
+        spans = []
+        for first in range(1, today.day + 1, 7):
+            last = min(first + 6, today.day)
+            counts = Counter()
+            for day in range(first, last + 1):
+                counts.update(period.by_date[today.replace(day=day)])
+            rate = period.summary(counts, aggregate=True)["attendance_percentage"]
+            value = "N/A" if rate is None else f"{rate}%"
+            spans.append(f"{first}-{last}: {value}")
+        return _reply(
+            "Provisional pooled attendance by day range this month. " + ", ".join(spans),
+            source="Attendance Calculation Engine", data_period=f"{start} to {today}",
+            links=[{"label": "Reports", "to": f"/{user.role}/reports"}],
+        )
     s = period.summary(aggregate=True)
     rate_txt = f"{s['attendance_percentage']}%" if s["attendance_percentage"] is not None else "N/A"
     role_prefix = "/admin" if user.role == "admin" else "/trainer"
