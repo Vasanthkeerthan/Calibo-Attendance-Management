@@ -1,5 +1,9 @@
 # Calibo AI Academy — Attendance & Leave Management
 
+## Academy Intelligence 2.0
+
+Read the [local review and verification report](docs/ACADEMY_INTELLIGENCE_REVIEW.md) for setup, role walkthroughs, evidence and open decisions. The feature branch adds advisory attendance insights, submission tracking, import previews and a deterministic assistant. It uses the existing schema and dependencies.
+
 ## Attendance calculations
 
 Install the updated backend requirements including tzdata. The API uses ACADEMY_TIMEZONE=Asia/Kolkata and NON_WORKING_WEEKDAYS=[6] as temporary defaults alongside the holiday table. Numeric pooled rates are provisional. Missing and pending records are separate from absences. N/A indicates no countable days or an unresolved calculation. Review [business rules](docs/BUSINESS_RULES.md), [open decisions](docs/ATTENDANCE_POLICY_CLARIFICATIONS.md), [calculation contract](docs/ATTENDANCE_CALCULATION_ENGINE.md) and [Increment 3 verification](docs/TEST_REPORT.md).

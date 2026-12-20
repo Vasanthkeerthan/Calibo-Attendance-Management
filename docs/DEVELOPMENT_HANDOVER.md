@@ -1,5 +1,11 @@
 # Calibo Academy development handover for Antigravity
 
+## Current local handover
+
+The implementation now reaches 7d3d236 on feature/academy-intelligence-v2. See the [review report](ACADEMY_INTELLIGENCE_REVIEW.md) and [progress](ACADEMY_INTELLIGENCE_PROGRESS.md). Local commits remain unpublished. The earlier checkout instructions, results and roadmap below describe the pre-2.0 baseline. Keep runtime credentials and synthetic review folders private.
+
+## Historical baseline
+
 Open the repository root E:\Calibo-Attendance-Management in Antigravity. Use the integrated PowerShell terminal. The [GitHub repository](https://github.com/Vasanthkeerthan/Calibo-Attendance-Management) uses feature/academy-intelligence-v2 for this work. The last verified implementation checkpoint is d503dae2aa79e0799c6bf6e0c8bd133dd49ab1de. The next commit adds this handover. Use git rev-parse HEAD for the current branch tip. Git status statements in older reports describe those earlier reviews.
 
 ## Resume safely

@@ -1,3 +1,7 @@
+# Academy Intelligence 2.0 verification
+
+[Final verification and limitations](ACADEMY_INTELLIGENCE_REVIEW.md) supersede the historical baseline below. The final runs passed 43 SQLite cases, 29 isolated MySQL cases and all three browser roles on both databases.
+
 # Increment 3 verification
 
 All inputs were synthetic. The pre-change checkpoint passed the original 15 SQLite and 27 isolated MySQL tests. The final runs below include those tests. Counts are pytest cases, with multiple assertions and file reads inside each. Do not add repeated runs.

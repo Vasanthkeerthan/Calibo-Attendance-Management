@@ -1,5 +1,9 @@
 # Academy BRD compliance matrix
 
+## Academy Intelligence 2.0 update
+
+See [verification evidence](ACADEMY_INTELLIGENCE_REVIEW.md). FR-06 and FR-09 now include validated import previews. Learner imports commit atomically. FR-10 gains Admin activity search. FR-13 and BR-14 have updated evidence below. FR-19 includes category filters and scoped daily reminders. FR-20 retains both spreadsheet formats with additional browser print support. No policy-dependent rating has been promoted on the strength of a demonstration.
+
 ## Increment 3 update
 
 I3 covers services/calculation.py, tests/test_calculation.py, calculation_checks.py and mysql_cases.py. See [test report](TEST_REPORT.md) and [open decisions](ATTENDANCE_POLICY_CLARIFICATIONS.md). FR-03, FR-15, FR-16 and FR-18 move from incorrectly implemented to partially implemented. Historical notes below refer to earlier checkpoints.
@@ -37,13 +41,13 @@ See [security evidence](SECURITY_REVIEW.md). I1 denotes the isolated security su
 |FR-10|§7 p14 + §3.6,4.4 p4–5/8|Corrections|Medium|Window, leave lock, reason and audit|attendance leaves / TrainerHistory AdminAttendance|attendance/{id},mark,import,audit-logs|A G S L|T L W I2|Partially implemented|Serialized correction audit and import window guard added|Test expiry edge cases and authorized leave correction policy|
 |FR-11|§7 p14 + §5.3–4 p10–11|Leave application|High|Full/half, reason, attachment, pending, past-date setting|leaves / ApplyLeave|leaves, leaves/{id}/attachment|L LB S|L W I2|Partially implemented|Exact pending retries and invalid intervals blocked, overlapping pending policy open|Verify half days, varying payloads and attachment lifecycle|
 |FR-12|§7 p14 + §3.7,4.5 p5/8–9|Leave decisions|High|Pending check, authority toggle, remarks, approval row and sync|leaves / AdminLeaves TrainerLeaves|leaves/{id}/decision, settings|L V A N TB S|L W I2 I3|Partially implemented|Full-day sync audited, half days held unresolved|Approve partial credit and legacy handling|
-|FR-13|§7 p14 + §3.7,5.4 p5/10–11|Leave history|High|Scoped list/detail, remarks and pending cancellation|leaves / LearnerLeaves AdminLeaves TrainerLeaves|leaves, leaves/{id}, leaves/{id}/cancel|L V TB|W|Partially implemented|Admin date filter absent from request in UI|Connect date and exact learner filters|
+|FR-13|§7 p14 + §3.7,5.4 p5/10–11|Leave history|High|Scoped list/detail, remarks and pending cancellation|leaves / LearnerLeaves AdminLeaves TrainerLeaves|leaves, leaves/{id}, leaves/{id}/cancel|L V TB|W|Partially implemented|Admin date and exact learner filters connected, completed decisions have a timeline|Verify edge cases across transfers|
 |FR-14|§7 p14 + §3.8,4.6 p5/9|Daily reports|High|Dated batch roster, statuses, unmarked and totals|calculation reports / Reports|reports/daily|A B LB P|W I2 I3|Partially implemented|Daily roster and export checked, unresolved outcomes remain|Approve pending and missing rules|
 |FR-15|§7 p14 + §3.8,4.6 p5/9|Monthly reports|High|Per learner counts, countable days and percentage|calculation reports common / Reports|reports/monthly|A LB B H|W E I3|Partially implemented|Mid-month join and exports reconcile, incomplete periods provisional|Confirm incomplete-day treatment|
 |FR-16|§7 p14 + §5.6 p12|Attendance percentage|High|Shared summary counts present plus late and removes leave|calculation common admin attendance reports / LearnerCalendar|attendance/my-calendar, reports/monthly, learner/dashboard|A H LB L B|F I3|Partially implemented|One engine verifies 90% and 100% examples, partial days unavailable|Obtain policy decisions|
 |FR-17|§7 p14 + §3.8,4.6 p6/9|Individual report|High|Personal or selected profile, monthly history and leave list|calculation reports / Reports|reports/individual|P LB TB L A|W I1 I3|Partially implemented|Dated labels and self totals checked, historical trainer scope restricted|Confirm post-transfer access|
 |FR-18|§7 p14 + §3.8 p6|Batch report|High|Batch totals and aggregate percentage|calculation reports / Reports|reports/batch-summary|B LB A H|W I3|Partially implemented|Dated learner-days pooled and tested, weighting provisional|Confirm group weighting|
-|FR-19|§7 p14 + §4.5,5.3 p8–10|Notifications|Medium|Submission and decision inbox with read actions|leaves notifications / Layout.tsx|notifications, notifications/{id}/read, notifications/read-all|N U TB L|L|Implemented but not verified|Recipient isolation and read state untested|Test both outcomes and cross-user denial|
+|FR-19|§7 p14 + §4.5,5.3 p8–10|Notifications|Medium|Submission and decision inbox with read actions|leaves notifications / Layout.tsx|notifications, notifications/{id}/read, notifications/read-all|N U TB L|L|Implemented but not verified|Scoped filtering and alert sync exercised, full read-state matrix outstanding|Test both outcomes and cross-user denial|
 |FR-20|§7 p14 + §3.8,4.6 p6/9|Excel and CSV export|Medium|Report handlers feed openpyxl and CSV|calculation reports / Reports|reports/export|A LB TB P L B|E W I1 I3|Partially implemented|All five modes parsed in both formats, selected fixtures only|Expand hostile cell and large workbook coverage|
 
 ## Linked requirements and acceptance tests
@@ -73,7 +77,7 @@ Every FR reference below joins to the implementation, files, endpoints, database
 |BR-11|§10 p16|Pending never automatically approved|High|FR-11, FR-16|Partially implemented|Pending tracked distinctly, denominator temporary|Confirm precedence when a mark exists|
 |BR-12|§10 p16|Learner cannot edit attendance|High|FR-09, FR-10|Implemented but not verified|Mark, correction and import denial tested|Verify revocation during requests|
 |BR-13|§10 p16|Trainer limited to assigned batches|High|FR-02, FR-17|Requires mentor clarification|Active assignment and date bounds enforced|Confirm historical-access policy|
-|BR-14|§10 p16|Admin sees all batches and attendance|High|FR-04, FR-09|Partially implemented|History limited to 500 rows without continuation|Add stable paging with totals|
+|BR-14|§10 p16|Admin sees all batches and attendance|High|FR-04, FR-09|Partially implemented|History and audit provide paginated totals, browser checks page two|Confirm historical policy and large live datasets|
 |BR-15|§10 p16|Recalculate after attendance or leave changes|High|FR-16, FR-12|Partially implemented|Dashboard and reports recalculate on read, unresolved policies remain|Confirm final denominator and correction policy|
 |BR-16|§10 p16|Retain history after transfer|High|FR-08, FR-17|Partially implemented|Disjoint links and historical record preservation tested|Confirm effective day and trainer visibility|
 |BR-17|§10 p16|Prevent duplicates and overlapping approvals|High|FR-09, FR-12|Partially implemented|Same-learner races serialized, direct database interval writes outside API remain possible|Restrict writes and test wider contention|

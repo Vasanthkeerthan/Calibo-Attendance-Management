@@ -1,5 +1,22 @@
 # REST API Reference — Calibo AI Academy
 
+## Academy Intelligence 2.0 additions
+
+All routes below require a bearer token. Dates use YYYY-MM-DD. Assignment and self-access checks run on the server.
+
+| Routes under /api | Scope and behavior |
+| --- | --- |
+| GET attendance/history and attendance/audit-logs | Use paginated=true with limit (up to 500) and offset. The envelope contains items, total, limit, offset and has_more. The default array response retains X-Total-Count and X-Has-More. Existing role restrictions apply. |
+| GET intelligence/risk-review, intelligence/batch-comparison and intelligence/punctuality | Admin and assigned Trainer. Advisory explanations, pooled comparisons and counts of recorded Late outcomes. |
+| GET intelligence/heatmap and intelligence/learner-360/{learner_id} | Authorized staff and the learner concerned. Learner responses exclude staff advisory details. |
+| GET intelligence/commitment | Learner only. Personal streak, summary and encouragement. |
+| GET operations/submission-tracker | Staff, optional target_date. Completion counts eligible learners covered by a mark or approved full-day leave once each. |
+| GET operations/activity-centre | Admin only. Search corrections and decisions with search, event_type, limit and offset. |
+| GET operations/search?q=... | Scoped matches for staff. Learners receive empty directory results. |
+| POST learners/import-preview and attendance/import-preview | Multipart file, CSV or XLSX. Learners import is Admin only. Attendance accepts Admin or assigned Trainer. Check can_import, valid_count, error_count and errors. Submit the file to the corresponding import route for fresh validation and atomic writes. |
+| GET notifications and POST notifications/sync-alerts | Filter by category and unread_only before the latest 40 results. Staff sync creates personal reminders for today. Existing read routes remain scoped. |
+| GET assistant/suggestions and POST assistant/ask | Send a JSON object with a question of 1 to 400 characters. Receive answer, source, data_period, links and disclaimer. No external inference, writes or free-form database commands. |
+
 ## Attendance responses in Increment 3
 
 - GET /api/admin/dashboard and /api/trainer/dashboard accept optional batch_id and paired month and year. The default attendance range is today and the previous 30 dates. Summary and batch_stats use that period. Today, headcounts and pending inbox metrics retain their current meanings.

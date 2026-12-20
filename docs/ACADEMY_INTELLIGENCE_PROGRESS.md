@@ -8,11 +8,11 @@ Verified handover checkpoint: `b6ff2fff697b9e12122403fe0677c566480e57e1`
 | Phase | Name | Status | Checkpoint Commit | Notes |
 | --- | --- | --- | --- | --- |
 | Phase 0 | Mandatory BRD Verification & Performance Optimization | Completed | `a1f5cc1` | N+1 fixes, server-side pagination, FR-13 leave filters |
-| Phase 1 | Attendance Intelligence 2.0 | Completed (pending commit) | TBD | Risk review, heatmaps, Learner 360°, commitment, punctuality, batch comparison |
-| Phase 2 | Advanced Productivity Features | Pending | — | Notifications, submission tracker, bulk import preview, report builder + PDF, leave timeline, audit centre, command search |
-| Phase 3 | Premium Dashboard 2.0 | Pending | — | Admin command centre, Trainer workspace, Learner commitment hub, Executive presentation mode, widget personalization |
-| Phase 4 | Calibo Intelligent Assistant | Pending | — | Deterministic, permission-aware academy assistant |
-| Phase 5 | Final Testing, Production Readiness & Submission | Pending | — | Full pytest + MySQL + browser + a11y + responsive + deliverables + docs |
+| Phase 1 | Attendance Intelligence 2.0 | Implemented | 5998e86, 7d3d236 | Shared daily outcomes and accessible heatmaps |
+| Phase 2 | Productivity | Implemented for review | 5ad4f43, 7d3d236 | Submission coverage, notifications, scoped search, activity history, import previews, decisions and print |
+| Phase 3 | Dashboards | Implemented for review | 5ad4f43, 7d3d236 | Role widgets, local preferences and Admin aggregate view |
+| Phase 4 | Assistant | Implemented for review | 5ad4f43, 7d3d236 | Deterministic role suggestions and sourced answers |
+| Phase 5 | Local verification | See [review evidence](ACADEMY_INTELLIGENCE_REVIEW.md) | 7d3d236 | Production approval and policy decisions remain open |
 
 ## Phase 0 — Mandatory BRD Verification & Performance Optimization
 
@@ -55,4 +55,3 @@ Verified handover checkpoint: `b6ff2fff697b9e12122403fe0677c566480e57e1`
 - **Tests executed:**
   - `pytest -q`: 38 passed, 0 failed (27.99s) including `tests/test_intelligence.py`.
   - `npm.cmd run build` (`tsc -b && vite build`): 0 errors, initial JS 296.83 kB (gzip 92.69 kB).
-- **Next action:** Commit Phase 1 checkpoint and continue to Phase 2 (Advanced Productivity Features).
