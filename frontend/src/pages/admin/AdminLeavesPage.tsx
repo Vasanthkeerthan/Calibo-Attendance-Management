@@ -283,7 +283,23 @@ export function AdminLeavesPage() {
                   onChange={(e) => setRemarks(e.target.value)}
                   placeholder="Optional remarks for learner..."
                 />
+                <small className="text-muted d-block mt-1">
+                  Note: Leave entitlement balances are not enforced automatically; decisions follow academy review policy.
+                </small>
               </div>
+              {reviewing.approval_history?.length > 0 && (
+                <div className="mt-3">
+                  <div className="small fw-semibold mb-1">Decision Timeline</div>
+                  <ul className="list-unstyled small mb-0">
+                    {reviewing.approval_history.map((h) => (
+                      <li key={h.id} className="text-muted">
+                        <strong>{h.action}</strong> by {h.acted_by} on {h.acted_at.slice(0, 16).replace("T", " ")}
+                        {h.remarks ? ` — ${h.remarks}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
             <div className="card-footer d-flex justify-content-end gap-2">
               <button type="button" className="btn btn-secondary" onClick={() => setReviewing(null)}>

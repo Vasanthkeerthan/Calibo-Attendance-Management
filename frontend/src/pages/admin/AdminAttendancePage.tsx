@@ -37,6 +37,7 @@ export function AdminAttendancePage() {
   // Import modal
   const [importOpen, setImportOpen] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
+  const [importPreview, setImportPreview] = useState<any>(null);
   const [importResult, setImportResult] = useState<any>(null);
 
   useEffect(() => {
@@ -160,6 +161,15 @@ export function AdminAttendancePage() {
     }
   };
 
+  const handlePreviewImport = async () => {
+    if (!importFile) return;
+    setImportResult(null);
+    const fd = new FormData();
+    fd.append("file", importFile);
+    const res = await apiRequest("/api/attendance/import-preview", { method: "POST", body: fd });
+    setImportPreview(res);
+  };
+
   const handleImport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!importFile) return;
@@ -167,6 +177,7 @@ export function AdminAttendancePage() {
     fd.append("file", importFile);
     const res = await apiRequest("/api/attendance/import", { method: "POST", body: fd });
     setImportResult(res);
+    setImportPreview(null);
     loadHistory(historyPage).catch(reportError);
   };
 
@@ -667,9 +678,33 @@ export function AdminAttendancePage() {
                   type="file"
                   accept=".xlsx,.csv"
                   className="form-control"
-                  onChange={(e) => setImportFile(e.target.files?.[0] || null)}
+                  onChange={(e) => {
+                    setImportFile(e.target.files?.[0] || null);
+                    setImportPreview(null);
+                    setImportResult(null);
+                  }}
                   required
                 />
+                {importPreview && (
+                  <div className={`alert mt-3 mb-0 ${importPreview.can_import ? "alert-success" : "alert-warning"}`}>
+                    <div>
+                      Preview: <strong>{importPreview.valid_count}</strong> valid,{" "}
+                      <strong>{importPreview.error_count}</strong> error(s) out of {importPreview.total_rows} row(s).
+                    </div>
+                    {importPreview.errors?.length > 0 && (
+                      <ul className="mb-0 mt-1 small">
+                        {importPreview.errors.slice(0, 10).map((e: any, i: number) => (
+                          <li key={i}>Row {e.row}: {e.message}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {importPreview.preview?.length > 0 && (
+                      <div className="small mt-2">
+                        Sample: {importPreview.preview.slice(0, 3).map((p: any) => `${p.learner_code} (${p.attendance_date}: ${p.status} · ${p.action})`).join("; ")}
+                      </div>
+                    )}
+                  </div>
+                )}
                 {importResult && (
                   <div className="alert alert-info mt-3 mb-0">
                     <div>
@@ -689,7 +724,15 @@ export function AdminAttendancePage() {
                 <button type="button" className="btn btn-secondary" onClick={() => setImportOpen(false)}>
                   Close
                 </button>
-                <button type="submit" className="btn btn-primary">
+                <button
+                  type="button"
+                  className="btn btn-outline-primary"
+                  disabled={!importFile}
+                  onClick={() => handlePreviewImport().catch(reportError)}
+                >
+                  Preview & Validate
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={!importFile}>
                   Upload & Import
                 </button>
               </div>

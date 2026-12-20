@@ -17,6 +17,7 @@ import {
   IconMenu2,
   IconMoon,
   IconSearch,
+  IconSparkles,
   IconSettings,
   IconSun,
   IconUser,
@@ -28,6 +29,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-do
 import { apiRequest } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import type { NotificationItem } from "../types";
+import { AssistantPanel } from "./AssistantPanel";
 import { CaliboLogo } from "./CaliboLogo";
 import { Dialog, Loading, Toast, usePreference } from "./Workspace";
 
@@ -43,6 +45,8 @@ export function Layout() {
   const [panel, open] = useState("");
   const [query, search] = useState("");
   const [unread, filter] = useState(false);
+  const [notifCat, setNotifCat] = useState("");
+  const [liveResults, setLiveResults] = useState<{ learners: any[]; batches: any[]; trainers: any[] } | null>(null);
   const [collapsed, toggle] = usePreference("academy_compact");
   const [error, fail] = useState("");
   const { pathname } = useLocation();
@@ -75,6 +79,19 @@ export function Layout() {
   };
 
   useEffect(() => {
+    if (panel !== "Search" || !query.trim() || user?.role === "learner") {
+      setLiveResults(null);
+      return;
+    }
+    const t = setTimeout(() => {
+      apiRequest<{ learners: any[]; batches: any[]; trainers: any[] }>(`/api/operations/search?q=${encodeURIComponent(query.trim())}`)
+        .then(setLiveResults)
+        .catch(() => setLiveResults(null));
+    }, 200);
+    return () => clearTimeout(t);
+  }, [panel, query, user?.role]);
+
+  useEffect(() => {
     loadNotifications();
     const timer = setInterval(() => !document.hidden && loadNotifications(), 30000);
     return () => clearInterval(timer);
@@ -101,6 +118,7 @@ export function Layout() {
           { label: "Leave Management", to: "/admin/leaves", icon: <IconCalendarEvent size={18} /> },
           { label: "Reports & Analytics", to: "/admin/reports", icon: <IconChartBar size={18} /> },
           { label: "Intelligence", to: "/admin/intelligence", icon: <IconBulb size={18} /> },
+          { label: "Operations & Audit", to: "/admin/operations", icon: <IconHistory size={18} /> },
           { label: "Holidays & Settings", to: "/admin/settings", icon: <IconSettings size={18} /> },
         ]
       : user?.role === "trainer"
@@ -112,6 +130,7 @@ export function Layout() {
             { label: "Leave Requests", to: "/trainer/leaves", icon: <IconCalendarEvent size={18} /> },
             { label: "Batch Reports", to: "/trainer/reports", icon: <IconFileSpreadsheet size={18} /> },
             { label: "Intelligence", to: "/trainer/intelligence", icon: <IconBulb size={18} /> },
+            { label: "Submission Tracker", to: "/trainer/operations", icon: <IconChecklist size={18} /> },
           ]
         : [
             { label: "Learner Dashboard", to: "/learner", icon: <IconDashboard size={18} /> },
@@ -162,7 +181,7 @@ export function Layout() {
       </button>
     </nav>
   );
-  const notices = notifications.filter((n) => !unread || !n.is_read);
+  const notices = notifications.filter((n) => (!unread || !n.is_read) && (!notifCat || (n.type.startsWith(notifCat + "_"))));
   return (
     <div className={collapsed ? "workspace compact" : "workspace"}>
       <a href="#main" className="visually-hidden-focusable">
@@ -191,6 +210,10 @@ export function Layout() {
           <IconSearch />
           <span>Search pages</span>
           <kbd aria-hidden>⌘ / Ctrl K</kbd>
+        </button>
+        <button aria-label="Calibo Assistant" onClick={() => open("Assistant")}>
+          <IconSparkles />
+          <span>Assistant</span>
         </button>
         <button aria-label="Quick actions" onClick={() => open("Quick actions")}>
           <IconBolt />
@@ -234,6 +257,8 @@ export function Layout() {
         <Dialog label={panel} close={close} kind={panel === "Navigation" ? "drawer" : ""}>
           {panel === "Navigation" ? (
             navigation
+          ) : panel === "Assistant" ? (
+            <AssistantPanel close={close} />
           ) : (
             <div className="panel">
               <div className="card-header">
@@ -242,10 +267,15 @@ export function Layout() {
               </div>
               {panel === "Notifications" ? (
                 <>
-                  <div className="p-3 d-flex gap-2">
-                    <button className="btn" aria-pressed={unread} onClick={() => filter(!unread)}>
+                  <div className="p-3 d-flex flex-wrap gap-2">
+                    <button className="btn btn-sm" aria-pressed={unread} onClick={() => filter(!unread)}>
                       {unread ? "Show all" : "Unread only"}
                     </button>
+                    <select aria-label="Notification category" className="form-select form-select-sm w-auto" value={notifCat} onChange={(e) => setNotifCat(e.target.value)}>
+                      <option value="">All types</option>
+                      <option value="leave">Leave</option>
+                      <option value="attendance">Attendance</option>
+                    </select>
                     {!!unreadCount && (
                       <button
                         className="btn btn-primary"
@@ -266,6 +296,7 @@ export function Layout() {
                           if (!n.is_read) await markRead(n.id);
                           close();
                           if (n.type.startsWith("leave_")) navigate("/" + user?.role + "/leaves");
+                          else if (n.type.startsWith("attendance_")) navigate("/" + user?.role + "/operations");
                         } catch {
                           fail("Could not mark notification read");
                         }
@@ -298,7 +329,13 @@ export function Layout() {
                     />
                   )}
                   {links(results)}
-                  {!results.length && "No matching pages"}
+                  {liveResults && [...liveResults.learners, ...liveResults.batches, ...liveResults.trainers].map((item) => (
+                    <Link key={item.to + item.label} to={item.to} onClick={close}>
+                      <span>{item.label}</span>
+                      <small className="ms-auto text-muted">{item.subtitle}</small>
+                    </Link>
+                  ))}
+                  {!results.length && !(liveResults && (liveResults.learners.length || liveResults.batches.length || liveResults.trainers.length)) && "No matching pages or records"}
                 </div>
               )}
             </div>

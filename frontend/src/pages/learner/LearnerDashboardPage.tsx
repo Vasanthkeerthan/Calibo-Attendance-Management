@@ -1,7 +1,8 @@
 import { CalculationNote } from "../../components/AttendanceRate";
-import { IconCalendarEvent, IconCheck, IconClock, IconUserOff } from "@tabler/icons-react";
-
+import { IconCalendarEvent, IconCheck, IconClock, IconFlame, IconUserOff } from "@tabler/icons-react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { apiRequest } from "../../api/client";
 import { useDashboard } from "../../api/dashboard";
 import { ApexChart } from "../../components/ApexChart";
 import { Hero, Tile } from "../../components/Overview";
@@ -10,6 +11,12 @@ import { Failure, Loading } from "../../components/Workspace";
 
 export function LearnerDashboardPage() {
   const { data, error } = useDashboard("learner");
+  const [commitment, setCommitment] = useState<any>(null);
+
+  useEffect(() => {
+    apiRequest("/api/intelligence/commitment").then(setCommitment).catch(() => null);
+  }, []);
+
   if (error) return <Failure message={error} />;
   if (!data) return <Loading />;
 
@@ -24,7 +31,10 @@ export function LearnerDashboardPage() {
             </div>
             <h2 className="page-title">Welcome, {learner.full_name}</h2>
           </div>
-          <div className="col-auto ms-auto d-flex gap-2">
+          <div className="col-auto ms-auto d-flex flex-wrap gap-2">
+            <Link to="/learner/commitment" className="btn btn-outline-primary">
+              <IconFlame size={16} className="me-1" /> My Commitment
+            </Link>
             <Link to="/learner/calendar" className="btn btn-outline-primary">
               Attendance Calendar
             </Link>
@@ -55,6 +65,20 @@ export function LearnerDashboardPage() {
           icon={<IconCalendarEvent />}
         />
       </div>
+      {commitment && (
+        <div className="alert alert-success d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
+          <div>
+            <strong>
+              <IconFlame size={16} className="me-1" />
+              Attended Streak: {commitment.streak.current_streak} day(s)
+            </strong>{" "}
+            <span className="small">· {commitment.encouragement}</span>
+          </div>
+          <Link to="/learner/commitment" className="btn btn-sm btn-outline-success">
+            View Consistency &amp; Heatmap
+          </Link>
+        </div>
+      )}
       {!recent_history.length ? (
         <p role="status">No attendance recorded yet.</p>
       ) : (

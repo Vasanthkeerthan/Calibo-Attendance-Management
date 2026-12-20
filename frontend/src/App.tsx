@@ -61,6 +61,9 @@ const Learner360Page = React.lazy(() =>
 const CommitmentPage = React.lazy(() =>
   import("./pages/learner/CommitmentPage").then((module) => ({ default: module.CommitmentPage })),
 );
+const OperationsPage = React.lazy(() =>
+  import("./pages/shared/OperationsPage").then((module) => ({ default: module.OperationsPage })),
+);
 const MarkAttendancePage = React.lazy(() =>
   import("./pages/trainer/MarkAttendancePage").then((module) => ({ default: module.MarkAttendancePage })),
 );
@@ -173,6 +176,7 @@ export function App() {
                 }
               />
               <Route path="/admin/intelligence" element={<RequireAuth roles={["admin"]}><IntelligencePage /></RequireAuth>} />
+              <Route path="/admin/operations" element={<RequireAuth roles={["admin"]}><OperationsPage /></RequireAuth>} />
               <Route path="/admin/learners/:learnerId" element={<RequireAuth roles={["admin"]}><Learner360Page /></RequireAuth>} />
               <Route
                 path="/admin/settings"
@@ -233,6 +237,7 @@ export function App() {
                 }
               />
               <Route path="/trainer/intelligence" element={<RequireAuth roles={["trainer"]}><IntelligencePage /></RequireAuth>} />
+              <Route path="/trainer/operations" element={<RequireAuth roles={["trainer"]}><OperationsPage /></RequireAuth>} />
               <Route path="/trainer/learners/:learnerId" element={<RequireAuth roles={["trainer"]}><Learner360Page /></RequireAuth>} />
 
               {/* Learner */}

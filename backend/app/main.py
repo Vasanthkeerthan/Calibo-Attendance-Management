@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from sqlalchemy.exc import DBAPIError, IntegrityError, DataError, TimeoutError as PoolTimeout
-from app.routers import admin, attendance, auth, intelligence, leaves, notifications, reports
+from app.routers import admin, assistant, attendance, auth, intelligence, leaves, notifications, operations, reports
 
 settings = get_settings()
 
@@ -44,6 +44,8 @@ app.include_router(leaves.router)
 app.include_router(reports.router)
 app.include_router(notifications.router)
 app.include_router(intelligence.router)
+app.include_router(operations.router)
+app.include_router(assistant.router)
 
 
 @app.get("/")

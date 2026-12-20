@@ -9,7 +9,9 @@ import {
   IconUsersGroup,
 } from "@tabler/icons-react";
 
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { apiRequest } from "../../api/client";
 import { useDashboard } from "../../api/dashboard";
 import { ApexChart } from "../../components/ApexChart";
 import { BatchChart, Hero, Tile } from "../../components/Overview";
@@ -20,6 +22,19 @@ import { useAuth } from "../../context/AuthContext";
 export function AdminDashboardPage() {
   const { user } = useAuth();
   const { data, error } = useDashboard("admin");
+  const [tracker, setTracker] = useState<any>(null);
+  const [risk, setRisk] = useState<any>(null);
+
+  useEffect(() => {
+    Promise.all([
+      apiRequest("/api/operations/submission-tracker").catch(() => null),
+      apiRequest("/api/intelligence/risk-review").catch(() => null),
+    ]).then(([t, r]) => {
+      setTracker(t);
+      setRisk(r);
+    });
+  }, []);
+
   if (error) return <Failure message={error} />;
   if (!data) return <Loading />;
 
@@ -34,6 +49,12 @@ export function AdminDashboardPage() {
     <>
       <div className="page-header dashboard-heading">
         <h1 className="page-title">Welcome back, {user?.full_name}</h1>
+        <Link to="/admin/intelligence" className="btn btn-outline-primary">
+          Intelligence
+        </Link>
+        <Link to="/admin/operations" className="btn btn-outline-primary">
+          Submission Tracker
+        </Link>
         <Link to="/admin/batches" className="btn btn-outline-primary">
           Manage Batches
         </Link>
@@ -221,6 +242,56 @@ export function AdminDashboardPage() {
           </div>
         </div>
       </div>
+
+      {(tracker || risk) && (
+        <div className="row row-cards mt-3">
+          {tracker && (
+            <div className="col-lg-6">
+              <div className="card h-100">
+                <div className="card-header d-flex justify-content-between align-items-center">
+                  <h3 className="card-title m-0">Today&apos;s Submission Completeness</h3>
+                  <Link to="/admin/operations" className="btn btn-sm btn-outline-primary">Open Tracker</Link>
+                </div>
+                <div className="card-body">
+                  <div className="d-flex flex-wrap gap-3 mb-2">
+                    <span><strong className="text-green">{tracker.summary.completed}</strong> Completed</span>
+                    <span><strong className="text-yellow">{tracker.summary.incomplete}</strong> Incomplete</span>
+                    <span><strong className="text-red">{tracker.summary.pending}</strong> Pending</span>
+                  </div>
+                  <p className="text-muted small mb-0">{tracker.policy_notice}</p>
+                </div>
+              </div>
+            </div>
+          )}
+          {risk && (
+            <div className="col-lg-6">
+              <div className="card h-100">
+                <div className="card-header d-flex justify-content-between align-items-center">
+                  <h3 className="card-title m-0">Learners Requiring Review ({risk.overview.flagged_count})</h3>
+                  <Link to="/admin/intelligence" className="btn btn-sm btn-outline-primary">Intelligence Hub</Link>
+                </div>
+                <div className="card-body">
+                  {risk.learners.length === 0 ? (
+                    <p className="text-muted mb-0">No learners flagged under current advisory rules.</p>
+                  ) : (
+                    <ul className="list-unstyled mb-0">
+                      {risk.learners.slice(0, 4).map((l: any) => (
+                        <li key={`${l.learner_id}-${l.batch_id}`} className="d-flex justify-content-between align-items-center py-1 border-bottom">
+                          <div>
+                            <Link to={`/admin/learners/${l.learner_id}`} className="fw-semibold">{l.full_name}</Link>
+                            <div className="text-muted small">{l.reasons[0]}</div>
+                          </div>
+                          <span className="badge bg-yellow-lt text-yellow">{l.severity}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }

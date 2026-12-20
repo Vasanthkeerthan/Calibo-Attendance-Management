@@ -8,7 +8,9 @@ import {
   IconUsersGroup,
 } from "@tabler/icons-react";
 
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { apiRequest } from "../../api/client";
 import { useDashboard } from "../../api/dashboard";
 import { BatchChart, Hero, Tile } from "../../components/Overview";
 import { StatusBadge } from "../../components/StatusBadge";
@@ -16,6 +18,19 @@ import { Failure, Loading } from "../../components/Workspace";
 
 export function TrainerDashboardPage() {
   const { data, error } = useDashboard("trainer");
+  const [tracker, setTracker] = useState<any>(null);
+  const [risk, setRisk] = useState<any>(null);
+
+  useEffect(() => {
+    Promise.all([
+      apiRequest("/api/operations/submission-tracker").catch(() => null),
+      apiRequest("/api/intelligence/risk-review").catch(() => null),
+    ]).then(([t, r]) => {
+      setTracker(t);
+      setRisk(r);
+    });
+  }, []);
+
   if (error) return <Failure message={error} />;
   if (!data) return <Loading />;
 
@@ -28,9 +43,12 @@ export function TrainerDashboardPage() {
             <div className="page-pretitle">Trainer Portal</div>
             <h2 className="page-title">Trainer Dashboard</h2>
           </div>
-          <div className="col-auto ms-auto d-flex gap-2">
+          <div className="col-auto ms-auto d-flex flex-wrap gap-2">
+            <Link to="/trainer/intelligence" className="btn btn-outline-primary">
+              Intelligence
+            </Link>
             <Link to="/trainer/mark-attendance" className="btn btn-primary">
-              Mark Today's Attendance
+              Mark Today&apos;s Attendance
             </Link>
             <Link to="/trainer/leaves" className="btn btn-outline-primary">
               {data.can_approve_leave ? "Review Leaves" : "View Leaves"}
@@ -124,6 +142,56 @@ export function TrainerDashboardPage() {
           </div>
         </div>
       </div>
+
+      {(tracker || risk) && (
+        <div className="row row-cards mt-3">
+          {tracker && (
+            <div className="col-lg-6">
+              <div className="card h-100">
+                <div className="card-header d-flex justify-content-between align-items-center">
+                  <h3 className="card-title m-0">Today&apos;s Submission Status</h3>
+                  <Link to="/trainer/operations" className="btn btn-sm btn-outline-primary">Tracker</Link>
+                </div>
+                <div className="card-body">
+                  <div className="d-flex flex-wrap gap-3 mb-2">
+                    <span><strong className="text-green">{tracker.summary.completed}</strong> Completed</span>
+                    <span><strong className="text-yellow">{tracker.summary.incomplete}</strong> Incomplete</span>
+                    <span><strong className="text-red">{tracker.summary.pending}</strong> Pending</span>
+                  </div>
+                  <p className="text-muted small mb-0">{tracker.policy_notice}</p>
+                </div>
+              </div>
+            </div>
+          )}
+          {risk && (
+            <div className="col-lg-6">
+              <div className="card h-100">
+                <div className="card-header d-flex justify-content-between align-items-center">
+                  <h3 className="card-title m-0">Learners Needing Attention ({risk.overview.flagged_count})</h3>
+                  <Link to="/trainer/intelligence" className="btn btn-sm btn-outline-primary">Review</Link>
+                </div>
+                <div className="card-body">
+                  {risk.learners.length === 0 ? (
+                    <p className="text-muted mb-0">No learners flagged in your assigned batches.</p>
+                  ) : (
+                    <ul className="list-unstyled mb-0">
+                      {risk.learners.slice(0, 4).map((l: any) => (
+                        <li key={`${l.learner_id}-${l.batch_id}`} className="d-flex justify-content-between align-items-center py-1 border-bottom">
+                          <div>
+                            <Link to={`/trainer/learners/${l.learner_id}`} className="fw-semibold">{l.full_name}</Link>
+                            <div className="text-muted small">{l.reasons[0]}</div>
+                          </div>
+                          <span className="badge bg-yellow-lt text-yellow">{l.severity}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }

@@ -87,6 +87,31 @@ def create_notification(
     return notif
 
 
+def create_unique_notification(
+    db: Session,
+    user_id: int,
+    title: str,
+    message: str,
+    notif_type: str,
+    reference_id: int | None = None,
+) -> Notification | None:
+    """Insert notification only if an identical unread notification does not already exist."""
+    existing = (
+        db.query(Notification.id)
+        .filter(
+            Notification.user_id == user_id,
+            Notification.type == notif_type,
+            Notification.reference_id == reference_id,
+            Notification.title == title,
+            Notification.is_read.is_(False),
+        )
+        .first()
+    )
+    if existing:
+        return None
+    return create_notification(db, user_id, title, message, notif_type, reference_id)
+
+
 def get_holiday_dates(db: Session, start_date: date, end_date: date) -> set[date]:
     rows = (
         db.query(Holiday.holiday_date)

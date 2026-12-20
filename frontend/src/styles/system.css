@@ -1277,3 +1277,32 @@ html {
   border-radius: 12px;
   padding: 12px 14px;
 }
+
+/* === Calibo Intelligent Assistant === */
+.assistant-feed {
+  max-height: 44dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--canvas);
+  border: 1px solid var(--edge);
+}
+.assistant-msg {
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.assistant-msg.user {
+  background: var(--soft);
+  align-self: flex-end;
+  max-width: 88%;
+}
+.assistant-msg.assistant {
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  align-self: flex-start;
+  max-width: 96%;
+}

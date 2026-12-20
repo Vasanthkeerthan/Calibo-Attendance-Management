@@ -483,6 +483,113 @@ def download_attendance_import_template(_: User = Depends(require_roles("admin",
     )
 
 
+@router.post("/import-preview")
+async def preview_attendance_import(
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_roles("admin", "trainer")),
+    db: Session = Depends(get_db),
+):
+    """Validate an attendance sheet without writing to the database."""
+    rows = await read_sheet(file)
+    allowed_batches = batch_scope(db, current_user)
+    starts = {bid: assignment_start(db, current_user, bid) for bid in allowed_batches or []}
+    seen = set()
+    parsed_dates = []
+    preview = []
+    errors = []
+
+    for idx, row in enumerate(rows, start=2):
+        learner_code = row.get("learner_code", "")
+        email = row.get("email", "").lower()
+        batch_name = row.get("batch_name", "")
+        date_str = row.get("attendance_date", "")
+        status_val = row.get("status", "")
+        remarks = row.get("remarks", "")
+
+        try:
+            att_date = date.fromisoformat(date_str)
+            parsed_dates.append(att_date)
+        except ValueError:
+            errors.append({"row": idx, "message": "Invalid date (expected YYYY-MM-DD)"})
+            continue
+        if len(remarks) > 500:
+            errors.append({"row": idx, "message": "Remarks exceed 500 characters"})
+            continue
+        if current_user.role == "trainer" and status_val == "On Leave":
+            errors.append({"row": idx, "message": "Leave requires an authorized decision"})
+            continue
+        if status_val == "On Leave":
+            errors.append({"row": idx, "message": "Use the leave approval workflow for On Leave"})
+            continue
+        if status_val not in VALID_STATUSES:
+            errors.append({"row": idx, "message": f"Invalid status '{status_val}'"})
+            continue
+
+        query = (_dated_roster(db, att_date).join(Batch, Batch.id == LearnerBatch.batch_id)
+                 .join(User, User.id == Learner.user_id).filter(User.is_active.is_(True))
+                 .add_entity(Batch))
+        if allowed_batches is not None:
+            query = query.filter(Batch.id.in_([bid for bid, start in starts.items() if start <= att_date]))
+        if learner_code:
+            query = query.filter(Learner.learner_code == learner_code)
+        if email:
+            query = query.filter(User.email == email)
+        if batch_name:
+            query = query.filter(Batch.batch_name == batch_name)
+        matches = query.limit(2).all() if (learner_code or email) and batch_name else []
+        if len(matches) != 1:
+            errors.append({"row": idx, "message": "Unavailable or unauthorized learner/batch"})
+            continue
+        learner, batch = matches[0]
+        key = (learner.id, batch.id, att_date)
+        if key in seen:
+            errors.append({"row": idx, "message": "Duplicate attendance row in file"})
+            continue
+        seen.add(key)
+
+        holidays = get_holiday_dates(db, att_date, att_date)
+        if att_date > academy_today() or is_non_working_day(att_date, holidays):
+            errors.append({"row": idx, "message": "Choose an elapsed working day"})
+            continue
+        if db.query(LeaveApplication.id).filter(
+            LeaveApplication.learner_id == learner.id, LeaveApplication.batch_id == batch.id,
+            LeaveApplication.status == "Approved", LeaveApplication.from_date <= att_date,
+            LeaveApplication.to_date >= att_date).first():
+            errors.append({"row": idx, "message": "Approved leave is protected"})
+            continue
+        existing = db.query(Attendance).filter(
+            Attendance.learner_id == learner.id, Attendance.batch_id == batch.id, Attendance.attendance_date == att_date
+        ).first()
+        if existing and current_user.role == "trainer":
+            window = get_int_setting(db, "trainer_correction_window_days", 3)
+            if not 0 <= (academy_today() - att_date).days <= window:
+                errors.append({"row": idx, "message": "Outside trainer correction period"})
+                continue
+        if existing and existing.leave_application_id is not None:
+            errors.append({"row": idx, "message": "Protected attendance record"})
+            continue
+
+        preview.append({
+            "row": idx,
+            "learner_code": learner.learner_code,
+            "learner_name": learner.full_name,
+            "batch_name": batch.batch_name,
+            "attendance_date": att_date.isoformat(),
+            "status": status_val,
+            "action": "Update" if existing else "Insert",
+            "remarks": remarks,
+        })
+
+    return {
+        "total_rows": len(rows),
+        "valid_count": len(preview),
+        "error_count": len(errors),
+        "can_import": len(errors) == 0 and len(preview) > 0,
+        "preview": preview[:50],
+        "errors": errors[:50],
+    }
+
+
 @router.post("/import")
 async def import_attendance_sheet(
     file: UploadFile = File(...),
