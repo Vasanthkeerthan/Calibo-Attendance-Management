@@ -179,7 +179,8 @@ def test_attendance_marking_correction_audit_and_batch_transfer(client: TestClie
     admin_hdrs = _login(client, "admin", "Admin@123")
     trainer1_hdrs = _login(client, "t1@calibo.ai", "Trainer@123")
 
-    mark_day = date.today()
+    # Preserve an unambiguous transfer day with no existing attendance.
+    mark_day = date.today() - timedelta(days=1)
     if mark_day.weekday() == 6:
         mark_day -= timedelta(days=1)
 

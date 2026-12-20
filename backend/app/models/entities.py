@@ -1,6 +1,8 @@
 from datetime import date, datetime, timezone
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
+    Computed,
     Date,
     DateTime,
     Enum as SqlEnum,
@@ -63,6 +65,7 @@ class Trainer(Base):
 
 class Batch(Base):
     __tablename__ = "batches"
+    __table_args__ = (CheckConstraint("end_date >= start_date", name="ck_batch_dates"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     batch_code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
@@ -119,7 +122,15 @@ class TrainerBatch(Base):
 
 class LearnerBatch(Base):
     __tablename__ = "learner_batches"
-    __table_args__ = (Index("idx_lb_learner_active", "learner_id", "is_active"),)
+    __table_args__ = (
+        Index("idx_lb_learner_active", "learner_id", "is_active"),
+        CheckConstraint("is_active IN (0,1) AND (end_date IS NULL OR end_date >= assigned_date)",
+                        name="ck_assignment_dates"),
+        UniqueConstraint("learner_id", "active_slot", name="uq_active_learner"),
+    )
+    active_slot: Mapped[int | None] = mapped_column(
+        Integer, Computed("CASE WHEN is_active THEN 1 ELSE NULL END", persisted=False)
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     learner_id: Mapped[int] = mapped_column(ForeignKey("learners.id", ondelete="CASCADE"), nullable=False)
@@ -135,7 +146,10 @@ class LearnerBatch(Base):
 
 class LeaveApplication(Base):
     __tablename__ = "leave_applications"
-    __table_args__ = (Index("idx_leave_learner_dates", "learner_id", "from_date", "to_date"),)
+    __table_args__ = (
+        Index("idx_leave_learner_dates", "learner_id", "from_date", "to_date"),
+        CheckConstraint("to_date >= from_date", name="ck_leave_dates"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     learner_id: Mapped[int] = mapped_column(ForeignKey("learners.id", ondelete="CASCADE"), nullable=False)
@@ -182,6 +196,8 @@ class Attendance(Base):
     __tablename__ = "attendance"
     __table_args__ = (
         UniqueConstraint("learner_id", "batch_id", "attendance_date", name="uq_attendance_learner_batch_date"),
+        CheckConstraint("attendance_date >= '1000-01-01' AND status <> ''", name="ck_attendance_day"),
+        Index("ix_attendance_day", "attendance_date"),
         Index("idx_att_batch_date", "batch_id", "attendance_date"),
     )
 

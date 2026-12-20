@@ -137,7 +137,7 @@ class SettingsUpdate(BaseModel):
 class AttendanceMarkItem(BaseModel):
     learner_id: int
     status: Literal["Present", "Absent", "Late", "On Leave"]
-    remarks: str | None = None
+    remarks: str | None = Field(default=None, max_length=500)
 
 
 class AttendanceMarkBatchRequest(BaseModel):

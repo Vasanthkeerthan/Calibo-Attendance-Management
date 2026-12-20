@@ -1,5 +1,11 @@
 # Increment 1 security review
 
+## Increment 2 disposition
+
+The current [database review](DATABASE_DESIGN.md) and [MySQL evidence](MYSQL_INTEGRATION_REPORT.md) supersede the earlier lack of MySQL testing. The isolated instance used loopback, random local secrets, separate migration and DML users and no existing data directory. Migration URLs stay outside source. Database exceptions now return generic errors. The MySQL suite covered role scope, disabled recovery, token replacement and denied writes. Full reset lifecycle tests still use private SQLite fixtures. No operational credentials were rotated. Keep request bodies and SQL parameters out of logs and restrict direct DML, particularly cascaded deletes. In-flight role changes and privileged manual writes remain separate risks.
+
+## Earlier record
+
 20 December 2026 ? local branch feature/academy-intelligence-v2 ? baseline b11a68c. Scope is containment and role authorization. The official BRD ??3?5, 7?10 and 15, the local audit matrix and existing architecture diagrams inform the boundaries. See [execution evidence](INCREMENT_1_REPORT.md). Paths below are relative to backend/app unless specified. Test names refer to backend/tests/test_security.py with the test_ prefix omitted.
 
 ## Priority 0 verification

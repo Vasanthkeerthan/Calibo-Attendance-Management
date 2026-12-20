@@ -346,7 +346,13 @@ if __name__ == "__main__":
     admin_password = getpass("Choose a synthetic administrator password (12+ characters): ")
     if len(admin_password) < 12:
         raise ValueError("Password too short")
-    Base.metadata.create_all(bind=engine)
+    if engine.dialect.name == "sqlite":
+        Base.metadata.create_all(bind=engine)
+    else:
+        from sqlalchemy import text
+        with engine.connect() as conn:
+            if conn.scalar(text("SELECT version_num FROM alembic_version")) != "003":
+                raise RuntimeError("Run reviewed MySQL migrations before seeding")
     with SessionLocal() as session:
         if session.query(User).first():
             raise RuntimeError("Use an empty development database")

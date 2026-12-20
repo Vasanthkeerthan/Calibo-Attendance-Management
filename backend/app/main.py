@@ -4,7 +4,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.database import Base, engine
+from sqlalchemy.exc import DBAPIError, IntegrityError, DataError, TimeoutError as PoolTimeout
 from app.routers import admin, attendance, auth, leaves, notifications, reports
 
 settings = get_settings()
@@ -62,6 +62,13 @@ def health_check():
     return {"status": "ok", "app": settings.app_name}
 
 
-def init_db() -> None:
-    """Create tables if they do not exist."""
-    Base.metadata.create_all(bind=engine)
+@app.exception_handler(PoolTimeout)
+@app.exception_handler(DBAPIError)
+async def database_error(request, exc):
+    args = getattr(getattr(exc, "orig", None), "args", ())
+    code = args[0] if args else None
+    if isinstance(exc, IntegrityError) or code in (1205, 1213, 3572, 3819):
+        return JSONResponse({"detail": "Conflicting changes. Refresh the record before trying again."}, 409)
+    if isinstance(exc, DataError):
+        return JSONResponse({"detail": "Invalid data. Check the submitted values."}, 422)
+    return JSONResponse({"detail": "Database unavailable. Check the saved state before resubmitting."}, 503)

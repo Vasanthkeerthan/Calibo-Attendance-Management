@@ -1,5 +1,11 @@
 # Implementation sequence for approval
 
+## Increment 2 disposition
+
+Order 2 and the database integrity portions of order 3 are complete in the isolated lab. See [Increment 2 results](INCREMENT_2_REPORT.md). Next approval should cover remaining attendance and leave write rules and eligible-day semantics. Confirm half days, pending and missing marks, zero denominators, transfer ownership, historical staff visibility and academy timezone before resolving policy-dependent calculations. Keep risk thresholds and intelligence work deferred.
+
+## Earlier record
+
 ## Increment 1 disposition
 
 Order 1 is implemented locally. See [verification and limitations](INCREMENT_1_REPORT.md). The original sequence and estimates below document the approval baseline. Next approval is for order 2 only, isolated MySQL verification and database reliability planning. No schema change has been made. The recovery decision is now a trusted channel for future enablement. Public self-service stays disabled.

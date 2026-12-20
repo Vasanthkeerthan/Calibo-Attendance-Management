@@ -1,5 +1,11 @@
 # Academy compliance audit • 20 December 2026
 
+## Increment 2 disposition
+
+The [MySQL report](MYSQL_INTEGRATION_REPORT.md) supersedes earlier gaps on database testing, concurrent transitions, transfer collisions and audit coverage. Four functions remain incorrect (FR-03/15/16/18), eleven partial and five implemented without full verification. The principal remaining accuracy issue is inconsistent eligible learner-days across readers. Rehearse operational backup restoration and multi-batch load separately. No legacy data was inspected or silently repaired.
+
+## Earlier record
+
 ## Increment 1 disposition
 
 The original audit below is retained as baseline evidence. [Security review](SECURITY_REVIEW.md) supersedes its reset, historical scope, import authorization and configuration findings. Public recovery is disabled. Current assignment and date checks now apply to trainer data. FR-02 and FR-17 move to partial. Seven FRs remain incorrect, eight partial and five implemented without complete verification. Remaining blockers include concurrent writes, dated eligibility, leave linkage and report arithmetic.

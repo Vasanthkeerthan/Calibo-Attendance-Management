@@ -1,16 +1,12 @@
 from datetime import date, datetime, timedelta, timezone
+from typing import Protocol, Sequence
 from sqlalchemy.orm import Session
 
 from app.models import (
-    Attendance,
-    Batch,
     Holiday,
-    Learner,
     LearnerBatch,
-    LeaveApplication,
     Notification,
     SystemSetting,
-    Trainer,
     TrainerBatch,
 )
 
@@ -31,13 +27,19 @@ def ensure_default_settings(db: Session) -> dict[str, str]:
             db.add(SystemSetting(setting_key=key, setting_value=val, description=desc))
             changed = True
     if changed:
-        db.commit()
+        db.flush()
         existing = {row.setting_key: row for row in db.query(SystemSetting).all()}
     return {k: v.setting_value for k, v in existing.items()}
 
 
+def read_settings(db: Session) -> dict[str, str]:
+    values = {k: v[0] for k, v in DEFAULT_SETTINGS.items()}
+    values.update(db.query(SystemSetting.setting_key, SystemSetting.setting_value).all())
+    return values
+
+
 def get_bool_setting(db: Session, key: str, default: bool = False) -> bool:
-    settings_map = ensure_default_settings(db)
+    settings_map = read_settings(db)
     val = settings_map.get(key)
     if val is None:
         return default
@@ -45,7 +47,7 @@ def get_bool_setting(db: Session, key: str, default: bool = False) -> bool:
 
 
 def get_int_setting(db: Session, key: str, default: int = 0) -> int:
-    settings_map = ensure_default_settings(db)
+    settings_map = read_settings(db)
     val = settings_map.get(key)
     try:
         return int(val) if val is not None else default
@@ -107,8 +109,13 @@ def iter_working_days(start_date: date, end_date: date, holiday_dates: set[date]
     return days
 
 
+class AttendanceStatus(Protocol):
+    @property
+    def status(self) -> str: ...
+
+
 def compute_attendance_summary(
-    records: list[Attendance],
+    records: Sequence[AttendanceStatus],
     total_working_days: int,
 ) -> dict:
     """

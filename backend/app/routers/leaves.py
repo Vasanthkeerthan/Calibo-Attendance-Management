@@ -3,14 +3,16 @@ from pathlib import Path
 import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import get_settings
+from app.services.transactions import lock_learners, pending_for_update, require_interval
 from app.services.access import scoped_records
 from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.models import (
     Attendance,
+    AttendanceAuditLog,
     Batch,
     Learner,
     LeaveApplication,
@@ -33,15 +35,9 @@ router = APIRouter(prefix="/api/leaves", tags=["Leave Management"])
 
 
 def _serialize_leave(db: Session, la: LeaveApplication) -> dict:
-    learner = db.query(Learner).filter(Learner.id == la.learner_id).first()
-    batch = db.query(Batch).filter(Batch.id == la.batch_id).first()
-    approvals = (
-        db.query(LeaveApproval, User)
-        .join(User, LeaveApproval.acted_by == User.id)
-        .filter(LeaveApproval.leave_application_id == la.id)
-        .order_by(LeaveApproval.acted_at.desc())
-        .all()
-    )
+    learner, batch = la.learner, la.batch
+    approvals = [(approval, approval.actor) for approval in
+                 sorted(la.approvals, key=lambda a: (a.acted_at, a.id), reverse=True)]
     latest_remark = approvals[0][0].remarks if approvals else None
     latest_actor = approvals[0][1].username if approvals else None
     return {
@@ -98,10 +94,22 @@ async def apply_for_leave(
     if not allow_past and from_date < date.today():
         raise HTTPException(status_code=400, detail="Leave applications for past dates are disabled by Admin policy")
 
+    if attachment and attachment.filename:
+        data = await attachment.read(5 * 1024 * 1024 + 1)
+        if len(data) > 5 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Attachment exceeds 5 MB limit")
+
+    lock_learners(db, [learner.id])
     active_lb = get_learner_active_assignment(db, learner.id)
     if not active_lb:
         raise HTTPException(status_code=400, detail="You are not assigned to an active batch")
 
+    require_interval(db, learner.id, active_lb.batch_id, from_date, to_date)
+    duplicate = db.query(LeaveApplication.id).filter_by(
+        learner_id=learner.id, batch_id=active_lb.batch_id, from_date=from_date,
+        to_date=to_date, leave_type=leave_type, status="Pending", reason=reason.strip()).first()
+    if duplicate:
+        raise HTTPException(409, "This request is already pending")
     # Prevent overlap with existing Approved leaves
     overlapping = (
         db.query(LeaveApplication)
@@ -127,9 +135,6 @@ async def apply_for_leave(
         ext = Path(attachment.filename).suffix.lower()
         safe_name = f"{uuid.uuid4().hex}{ext}"
         dest = leaves_dir / safe_name
-        data = await attachment.read(5 * 1024 * 1024 + 1)
-        if len(data) > 5 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="Attachment exceeds 5 MB limit")
         dest.write_bytes(data)
         attachment_rel_path = f"leaves/{safe_name}"
 
@@ -203,7 +208,10 @@ def list_leaves(
     if to_date is not None:
         query = query.filter(LeaveApplication.from_date <= to_date)
 
-    rows = query.order_by(LeaveApplication.submitted_at.desc()).all()
+    rows = query.options(
+        joinedload(LeaveApplication.learner), joinedload(LeaveApplication.batch),
+        selectinload(LeaveApplication.approvals).joinedload(LeaveApproval.actor),
+    ).order_by(LeaveApplication.submitted_at.desc()).all()
     return [_serialize_leave(db, la) for la in rows]
 
 
@@ -244,10 +252,7 @@ def decide_leave(
     current_user: User = Depends(require_roles("admin", "trainer")),
     db: Session = Depends(get_db),
 ):
-    la = scoped_records(db.query(LeaveApplication), LeaveApplication, db, current_user).filter_by(id=leave_id).first()
-    if not la:
-        raise HTTPException(status_code=404, detail="Leave application not found")
-
+    la = pending_for_update(db, current_user, leave_id)
     if current_user.role == "trainer":
         if not get_bool_setting(db, "trainer_can_approve_leave", True):
             raise HTTPException(status_code=403, detail="Admin policy restricts leave approval to Admins only")
@@ -255,10 +260,8 @@ def decide_leave(
         if not trainer or la.batch_id not in get_trainer_batch_ids(db, trainer.id):
             raise HTTPException(status_code=403, detail="You are not assigned to this learner's batch")
 
-    if la.status != "Pending":
-        raise HTTPException(status_code=400, detail=f"Leave request is already {la.status}")
-
     if payload.action == "Approved":
+        require_interval(db, la.learner_id, la.batch_id, la.from_date, la.to_date)
         # Double-check overlap against other approved leaves
         overlap = (
             db.query(LeaveApplication)
@@ -272,7 +275,7 @@ def decide_leave(
             .first()
         )
         if overlap:
-            raise HTTPException(status_code=400, detail="Dates overlap with another approved leave")
+            raise HTTPException(status_code=409, detail="Dates overlap with another approved leave")
 
     la.status = payload.action
     db.add(
@@ -300,6 +303,10 @@ def decide_leave(
                     .first()
                 )
                 if existing:
+                    db.add(AttendanceAuditLog(
+                        attendance_id=existing.id, changed_by=current_user.id,
+                        old_status=existing.status, new_status="On Leave",
+                        reason="Approved leave synchronization"))
                     existing.status = "On Leave"
                     existing.leave_application_id = la.id
                     existing.remarks = "Approved leave auto-synced"
@@ -341,15 +348,7 @@ def cancel_leave(
     current_user: User = Depends(require_roles("learner")),
     db: Session = Depends(get_db),
 ):
-    learner = current_user.learner_profile
-    la = scoped_records(db.query(LeaveApplication), LeaveApplication, db, current_user).filter_by(id=leave_id).first()
-    if not la:
-        raise HTTPException(status_code=404, detail="Leave application not found")
-    if not learner or la.learner_id != learner.id:
-        raise HTTPException(status_code=403, detail="You can only cancel your own leave requests")
-    if la.status != "Pending":
-        raise HTTPException(status_code=400, detail="Only pending leave applications can be cancelled")
-
+    la = pending_for_update(db, current_user, leave_id)
     la.status = "Cancelled"
     db.add(
         LeaveApproval(

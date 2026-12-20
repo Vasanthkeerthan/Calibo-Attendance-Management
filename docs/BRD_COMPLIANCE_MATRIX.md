@@ -2,6 +2,10 @@
 
 Audit of b11a68c on 20 December 2026. See [source, screen and deliverable inventory](GAP_ANALYSIS.md) and [approval roadmap](IMPLEMENTATION_ROADMAP.md). Page references follow the local DOCX saved layout. FR priorities are official. Other priorities are audit recommendations. IDs outside §7 follow document order.
 
+## Increment 2 update
+
+I2 denotes [MySQL lab evidence](MYSQL_INTEGRATION_REPORT.md), backend/mysql_cases.py, services/transactions.py and Alembic 001?003. See [database design](DATABASE_DESIGN.md). Only the isolated test environment has been verified. BR-06 is verified as a narrow database invariant. Parent functions retain their separate broader assessments.
+
 ## Increment 1 update
 
 See [security evidence](SECURITY_REVIEW.md). I1 denotes the isolated security suite in backend/tests/test_security.py and backend/app/services/access.py supports current object scope. Status changes cover tested paths only. Historical boundaries remain provisional.
@@ -22,15 +26,15 @@ See [security evidence](SECURITY_REVIEW.md). I1 denotes the isolated security su
 |FR-03|§7 p14 + §3.2 p2|Admin dashboard|High|Eight KPIs and batch trends|admin / AdminDashboard|admin/dashboard|B P T A L H|W|Incorrectly implemented|Active headcount applied retrospectively|Aggregate eligible learner dates|
 |FR-04|§7 p14 + §3.3 p2–3|Batch management|High|Generated code, course, dates, lifecycle, roster|admin / Batches|batches, batches/{id}, batches/{id}/learners|B LB TB|W|Implemented but not verified|Update and lifecycle coverage incomplete|Test invalid dates, state and roster transitions|
 |FR-05|§7 p14 + §3.4 p3–4|Trainer management|High|Create, list, edit contact and status, link accounts|admin / Trainers|trainers, trainers/{id}|U T TB|S|Implemented but not verified|Deactivation and duplicate cases untested|Test account/profile consistency|
-|FR-06|§7 p14 + §3.5 p4|Learner management|High|Register, edit, status, import and transfer|admin / Learners|learners, learners/{id}, learners/import|U P LB|T W|Partially implemented|Transfer boundary ambiguous in data|Validate history and inactive accounts|
+|FR-06|§7 p14 + §3.5 p4|Learner management|High|Register, edit, status, import and transfer|admin / Learners|learners, learners/{id}, learners/import|U P LB|T W I2|Partially implemented|Transfer requires unambiguous current day|Confirm historical policy and account lifecycle|
 |FR-07|§7 p14 + §3.3–4 p2–4|Trainer assignment|High|Admin replaces batch links under multiple-trainer policy|admin / Trainers|trainers/{id}/assign-batches, settings|TB T B S|R|Implemented but not verified|Seeded links only in R|Test reassignment and policy off|
-|FR-08|§7 p14 + §3.5 p4|Learner assignment|High|Join date and transfer intervals|admin / Learners|learners, learners/{id}/transfer-batch|LB P B|T|Incorrectly implemented|Old inclusive end equals new start|Enforce non-overlap and serialize transfers|
-|FR-09|§7 p14 + §4.4 p7–8|Daily marking|High|Dated roster, active check, submit, history, import|attendance / MarkAttendance AdminAttendance|attendance/sheet,mark,import,history|A LB P H L|R T E W I1|Incorrectly implemented|Dated membership enforced, admin leave provenance and workday parity outstanding|Unify attendance write rules|
-|FR-10|§7 p14 + §3.6,4.4 p4–5/8|Corrections|Medium|Window, leave lock, reason and audit|attendance leaves / TrainerHistory AdminAttendance|attendance/{id},mark,import,audit-logs|A G S L|T L W|Incorrectly implemented|Import bypasses window, some changes unlogged|Centralize correction and audit|
-|FR-11|§7 p14 + §5.3–4 p10–11|Leave application|High|Full/half, reason, attachment, pending, past-date setting|leaves / ApplyLeave|leaves, leaves/{id}/attachment|L LB S|L W|Partially implemented|Duplicate pending intervals possible, active link used irrespective of dates|Validate interval, duplicates and file contents|
-|FR-12|§7 p14 + §3.7,4.5 p5/8–9|Leave decisions|High|Pending check, authority toggle, remarks, approval row and sync|leaves / AdminLeaves TrainerLeaves|leaves/{id}/decision, settings|L V A N TB S|L W|Partially implemented|Competing decisions and half-day sync unresolved|Lock and recheck, test rejection and partial days|
+|FR-08|§7 p14 + §3.5 p4|Learner assignment|High|Join date and transfer intervals|admin / Learners|learners, learners/{id}/transfer-batch|LB P B|T I2|Partially implemented|Unique active slot and serialized transfer, temporary date rule|Confirm boundary and migration of historical overlaps|
+|FR-09|§7 p14 + §4.4 p7–8|Daily marking|High|Dated roster, active check, submit, history, import|attendance / MarkAttendance AdminAttendance|attendance/sheet,mark,import,history|A LB P H L|R T E W I1 I2|Partially implemented|Scope, uniqueness and protected bulk writes tested, workday parity open|Reconcile eligible dates across all writers|
+|FR-10|§7 p14 + §3.6,4.4 p4–5/8|Corrections|Medium|Window, leave lock, reason and audit|attendance leaves / TrainerHistory AdminAttendance|attendance/{id},mark,import,audit-logs|A G S L|T L W I2|Partially implemented|Serialized correction audit and import window guard added|Test expiry edge cases and authorized leave correction policy|
+|FR-11|§7 p14 + §5.3–4 p10–11|Leave application|High|Full/half, reason, attachment, pending, past-date setting|leaves / ApplyLeave|leaves, leaves/{id}/attachment|L LB S|L W I2|Partially implemented|Exact pending retries and invalid intervals blocked, overlapping pending policy open|Verify half days, varying payloads and attachment lifecycle|
+|FR-12|§7 p14 + §3.7,4.5 p5/8–9|Leave decisions|High|Pending check, authority toggle, remarks, approval row and sync|leaves / AdminLeaves TrainerLeaves|leaves/{id}/decision, settings|L V A N TB S|L W I2|Partially implemented|Competing terminal transitions tested, half-day sync unresolved|Approve partial day policy and test it|
 |FR-13|§7 p14 + §3.7,5.4 p5/10–11|Leave history|High|Scoped list/detail, remarks and pending cancellation|leaves / LearnerLeaves AdminLeaves TrainerLeaves|leaves, leaves/{id}, leaves/{id}/cancel|L V TB|W|Partially implemented|Admin date filter absent from request in UI|Connect date and exact learner filters|
-|FR-14|§7 p14 + §3.8,4.6 p5/9|Daily reports|High|Dated batch roster, statuses, unmarked and totals|reports / Reports|reports/daily|A B LB P|W|Partially implemented|Transfer day can appear twice across rosters|Reconcile dated counts and unmarked rows|
+|FR-14|§7 p14 + §3.8,4.6 p5/9|Daily reports|High|Dated batch roster, statuses, unmarked and totals|reports / Reports|reports/daily|A B LB P|W I2|Partially implemented|New transfers use disjoint dates, legacy conflicts block upgrade|Reconcile all daily statuses, missing marks and historical counts|
 |FR-15|§7 p14 + §3.8,4.6 p5/9|Monthly reports|High|Per learner counts, countable days and percentage|reports common / Reports|reports/monthly|A LB B H|W E|Incorrectly implemented|Whole month denominator per member, future records included|Clip numerator and denominator together|
 |FR-16|§7 p14 + §5.6 p12|Attendance percentage|High|Shared summary counts present plus late and removes leave|common admin attendance reports / LearnerCalendar|attendance/my-calendar, reports/monthly, learner/dashboard|A H LB L B|F|Incorrectly implemented|Callers disagree on eligible days, raw rows can inflate denominator|Use one schedule-aware service|
 |FR-17|§7 p14 + §3.8,4.6 p6/9|Individual report|High|Personal or selected profile, monthly history and leave list|reports / Reports|reports/individual|P LB TB L A|W I1|Partially implemented|Trainer rows scoped, historical calculation gaps remain|Confirm policy and reconcile dated totals|
@@ -45,20 +49,20 @@ Every FR reference below joins to the implementation, files, endpoints, database
 |ID|Section and page|Requirement|Priority|Implementation and evidence via FR|Compliance status|Gap or remaining check|Recommended solution|
 |---|---|---|---|---|---|---|---|
 |NFR-01|§8 p15|Security|High|FR-01, FR-02|Partially implemented|Reset disabled and sessions bound, operational hardening outstanding|Review delivery, session storage and shared rate limiting|
-|NFR-02|§8 p15|Performance|Medium|FR-03, FR-15|Partially implemented|Lazy routes but repeated queries per batch|Measure query counts and latency under load|
+|NFR-02|§8 p15|Performance|Medium|FR-03, FR-15|Partially implemented|Date scans and two repeated query paths improved, batch loops remain|Measure multiple batches and sustained traffic|
 |NFR-03|§8 p15|Usability|Medium|FR-03, FR-09, FR-13|Implemented but not verified|Responsive flows exercised only in selected states|Manual keyboard, mobile and assistive checks|
 |NFR-04|§8 p15|Scalability|Medium|FR-06, FR-15, FR-18|Partially implemented|Lists materialized before filtering or paging|SQL scope, pagination and synthetic load tests|
-|NFR-05|§8 p15|Data integrity|High|FR-08, FR-09, FR-11, FR-12|Partially implemented|Unique attendance key but no equivalent interval serialization|Race-test MySQL transactions|
+|NFR-05|§8 p15|Data integrity|High|FR-08, FR-09, FR-11, FR-12|Partially implemented|Unique attendance and active slot tested, interval protection depends on application writers|Verify operational controls and retention|
 |NFR-06|§8 p15|Maintainability|Medium|FR-16, FR-20|Partially implemented|Routers separated but policy repeated across readers and writers|Extract common domain operations|
 |NFR-07|§8 p15|Validation|High|FR-04, FR-11, FR-15|Partially implemented|Typed schemas coexist with unchecked month and file input|Validate ranges and uploads on both sides|
-|NFR-08|§8 p15|Auditability|High|FR-10, FR-12|Partially implemented|Decision history exists but automatic changes omit correction logs|Audit all updates in one transaction|
+|NFR-08|§8 p15|Auditability|High|FR-10, FR-12|Partially implemented|Sync audit added, prior remarks not stored separately|Review audit retention and remarks requirements|
 |BR-01|§10 p16|Unique login per user|High|FR-01, FR-05, FR-06|Implemented but not verified|Unique username and email separately, ambiguous cross-field identifiers untested|Test uniqueness and identifier resolution|
-|BR-02|§10 p16|One active batch per learner|High|FR-08|Incorrectly implemented|No exclusive active key, overlapping transfer day|Enforce dated exclusivity under lock|
+|BR-02|§10 p16|One active batch per learner|High|FR-08|Partially implemented|At most one active assignment enforced, closed intervals validated in application|Confirm temporary transfer boundaries|
 |BR-03|§10 p16|Multiple learners per batch|High|FR-04, FR-06|Implemented but not verified|Many links supported, no explicit cardinality assertion|Assert full roster with multiple members|
 |BR-04|§10 p16|Multiple batches per trainer|High|FR-07|Implemented but not verified|Link pairs supported, replacement not proven|Test two simultaneous links|
 |BR-05|§10 p16|Multiple trainers if Admin permits|High|FR-07|Implemented but not verified|Setting read, conflicting assignments untested|Verify both settings concurrently|
-|BR-06|§10 p16|Unique learner/batch/day|High|FR-09|Implemented but not verified|Composite unique key, concurrent response unknown|Verify duplicate submission on MySQL|
-|BR-07|§10 p16|Active and assigned on attendance date|High|FR-09|Partially implemented|Dated import checks added, approval sync and transfer boundaries remain|Verify all writers on MySQL|
+|BR-06|§10 p16|Unique learner/batch/day|High|FR-09|Fully implemented and verified|Unique key rejected duplicates and simultaneous submissions left one row|Retain negative insert and real concurrency tests|
+|BR-07|§10 p16|Active and assigned on attendance date|High|FR-09|Partially implemented|Membership checked for synchronization, corrections and imports|Review historical active status and calendar rules|
 |BR-08|§10 p16|Only authenticated learner submits leave|High|FR-11|Implemented but not verified|Learner guard present, negative coverage absent|Test anonymous, inactive and staff|
 |BR-09|§10 p16|Only authorized leave decisions|High|FR-12|Implemented but not verified|UI toggle and server check, direct denials unproven|Test disabled and unrelated trainer requests|
 |BR-10|§10 p16|Approval updates attendance|High|FR-12|Partially implemented|Full working days sync, half treated as whole|Test dates, holidays and agreed fractions|
@@ -67,12 +71,12 @@ Every FR reference below joins to the implementation, files, endpoints, database
 |BR-13|§10 p16|Trainer limited to assigned batches|High|FR-02, FR-17|Requires mentor clarification|Active assignment and date bounds enforced|Confirm historical-access policy|
 |BR-14|§10 p16|Admin sees all batches and attendance|High|FR-04, FR-09|Partially implemented|History limited to 500 rows without continuation|Add stable paging with totals|
 |BR-15|§10 p16|Recalculate after attendance or leave changes|High|FR-16, FR-12|Incorrectly implemented|On-read summary uses inconsistent windows|Assert dashboard and report parity after each change|
-|BR-16|§10 p16|Retain history after transfer|High|FR-08, FR-17|Partially implemented|Links retained but boundary double-counted|Check before, on and after transfer|
-|BR-17|§10 p16|Prevent duplicates and overlapping approvals|High|FR-09, FR-12|Partially implemented|Sequential overlap check only|Serialize per learner and test competing writes|
-|BR-18|§10 p16|Log every attendance correction|High|FR-10, FR-12|Incorrectly implemented|Approval overwrite and remarks-only edit omit logs|Record actor, time, previous and updated values|
+|BR-16|§10 p16|Retain history after transfer|High|FR-08, FR-17|Partially implemented|Disjoint links and historical record preservation tested|Confirm effective day and trainer visibility|
+|BR-17|§10 p16|Prevent duplicates and overlapping approvals|High|FR-09, FR-12|Partially implemented|Same-learner races serialized, direct database interval writes outside API remain possible|Restrict writes and test wider contention|
+|BR-18|§10 p16|Log every attendance correction|High|FR-10, FR-12|Partially implemented|Auto-sync and remarks logging added, remarks details incomplete|Verify every correction path and retention|
 |UC-01|§12 p18|Assigned trainer saves selected day for entire roster|High|FR-09|Partially implemented|Subset submissions accepted|Define completion and assert all eligible rows|
 |UC-02|§12 p18|Active logged-in learner creates pending request|High|FR-11|Implemented but not verified|Happy path covered, inactive learner untested|Add negative fixture|
-|UC-03|§12 p18|Authorized trainer or admin approves pending and syncs|High|FR-12|Partially implemented|Concurrent transition untested|Assert single decision and accurate days|
+|UC-03|§12 p18|Authorized trainer or admin approves pending and syncs|High|FR-12|Partially implemented|Single terminal decision and rollback tested|Verify half-day and schedule semantics|
 |UC-04|§12 p18–19|Monthly access by academy, assigned batch or self|High|FR-15, FR-17, FR-18, FR-16|Partially implemented|Historical scope and academy rollup unreliable|Test all scopes on transferred learner|
 |UC-05|§12 p19|Admin monthly report with all statuses, countable days and rate|High|FR-15|Incorrectly implemented|Totals for mid-month joins inaccurate|Compare hand-calculated learner rows|
 |AC-01|§15 p20|Admin login and manage batches, trainers and learners|High|FR-01, FR-04, FR-05, FR-06|Partially implemented|Full edit and deactivation lifecycle untested|Exercise all entities end to end|
@@ -81,11 +85,11 @@ Every FR reference below joins to the implementation, files, endpoints, database
 |AC-04|§15 p20|Trainer submits daily attendance|High|FR-09|Partially implemented|Roster completeness unproven|Read back entire sheet|
 |AC-05|§15 p20|Learner login and own attendance|High|FR-01, FR-16|Implemented but not verified|Self-service flow observed, identity isolation unproven|Use two learners|
 |AC-06|§15 p20|Learner applies for leave|High|FR-11|Implemented but not verified|Application works, invalid inputs incompletely tested|Check both types and date policy|
-|AC-07|§15 p20|Trainer or admin approves or rejects|High|FR-12|Partially implemented|Rejection and authority races unverified|Test both actors and outcomes|
+|AC-07|§15 p20|Trainer or admin approves or rejects|High|FR-12|Partially implemented|Approval, rejection and cancellation contention tested|Expand negative authority and boundary fixtures|
 |AC-08|§15 p21|Approved leave reflected correctly|High|FR-12|Partially implemented|Half-day behavior unresolved|Verify working-day sync after policy decision|
 |AC-09|§15 p21|Correct attendance percentage|High|FR-16|Incorrectly implemented|Example passes but historical cases diverge|Reconcile edge cases|
 |AC-10|§15 p21|Admin daily and monthly reports|High|FR-14, FR-15|Partially implemented|Both render, totals unreliable|Compare against dated roster|
 |AC-11|§15 p21|Trainer assigned batch reports|High|FR-14, FR-15, FR-17, FR-18|Partially implemented|Individual exports scoped, aggregate accuracy outstanding|Reconcile totals for each mode|
 |AC-12|§15 p21|Learner personal monthly attendance|High|FR-16|Partially implemented|Calendar present but full-month eligibility assumed|Check joining date and future leave|
 |AC-13|§15 p21|Restricted information inaccessible|High|FR-01, FR-02, FR-17|Partially implemented|Reset and history exposure contained in tested cases|Review deployment configuration and remaining data paths|
-|AC-14|§15 p21|No duplicate attendance or leave|High|FR-09, FR-11, FR-12|Partially implemented|Pending duplication and racing decisions|Idempotency and transactional constraints|
+|AC-14|§15 p21|No duplicate attendance or leave|High|FR-09, FR-11, FR-12|Partially implemented|Exact retry and competing writes covered, variant pending requests remain possible|Confirm duplicate definition and network retries|

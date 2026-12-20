@@ -7,6 +7,7 @@ from openpyxl import Workbook
 from sqlalchemy.orm import Session
 
 from app.services.access import assignment_start, batch_scope, scoped_records
+from app.services.transactions import lock_learners, require_interval
 from app.services.sheets import read_sheet
 from app.database import get_db
 from app.deps import get_current_user, require_roles
@@ -156,6 +157,14 @@ def mark_batch_attendance(
     window_days = get_int_setting(db, "trainer_correction_window_days", 3)
     days_diff = (date.today() - payload.attendance_date).days
 
+    ids = [item.learner_id for item in payload.records]
+    if len(ids) != len(set(ids)):
+        raise HTTPException(409, "Duplicate learner in attendance submission")
+    eligible = _dated_roster(db, payload.attendance_date).filter(
+        LearnerBatch.batch_id == payload.batch_id, Learner.id.in_(ids))
+    if eligible.distinct().count() != len(ids):
+        raise HTTPException(403, "Learner unavailable for this batch and date")
+    lock_learners(db, ids)
     saved = 0
     for item in payload.records:
         learner = _dated_roster(db, payload.attendance_date).filter(
@@ -189,12 +198,16 @@ def mark_batch_attendance(
         target_status = item.status
         if current_user.role == "trainer" and target_status == "On Leave" and not approved_leave:
             raise HTTPException(403, "Leave requires an authorized decision")
+        if target_status == "On Leave" and not approved_leave:
+            raise HTTPException(409, "Leave requires an approved request")
         if approved_leave and target_status != "On Leave":
             if current_user.role == "trainer":
                 raise HTTPException(
                     status_code=400,
                     detail=f"{learner.full_name} has an approved leave on {payload.attendance_date}. Trainers cannot overwrite approved leave.",
                 )
+
+            raise HTTPException(409, "Approved leave requires explicit review")
 
         if existing:
             if current_user.role == "trainer" and (days_diff < 0 or days_diff > window_days):
@@ -216,7 +229,11 @@ def mark_batch_attendance(
                         reason=item.remarks or "Batch attendance update",
                     )
                 )
-            elif item.remarks is not None:
+            elif item.remarks is not None and item.remarks != existing.remarks:
+                db.add(AttendanceAuditLog(
+                    attendance_id=existing.id, changed_by=current_user.id,
+                    old_status=existing.status, new_status=existing.status,
+                    reason=item.remarks or "Attendance remarks cleared"))
                 existing.remarks = item.remarks
         else:
             rec = Attendance(
@@ -246,7 +263,14 @@ def correct_attendance(
     if not rec:
         raise HTTPException(status_code=404, detail="Attendance record not found")
 
+    lock_learners(db, [rec.learner_id])
+    db.refresh(rec, with_for_update=True)
     _assert_batch_access(db, current_user, rec.batch_id)
+    require_interval(db, rec.learner_id, rec.batch_id, rec.attendance_date, rec.attendance_date)
+    if rec.leave_application_id and payload.status != "On Leave":
+        raise HTTPException(409, "Approved leave requires explicit review")
+    if payload.status == "On Leave" and not rec.leave_application_id:
+        raise HTTPException(409, "Leave requires an approved request")
 
     if current_user.role == "trainer":
         window_days = get_int_setting(db, "trainer_correction_window_days", 3)
@@ -255,13 +279,6 @@ def correct_attendance(
             raise HTTPException(
                 status_code=403,
                 detail=f"Trainer correction window ({window_days} days) has expired",
-            )
-        if payload.status == "On Leave" and not rec.leave_application_id:
-            raise HTTPException(403, "Leave requires an authorized decision")
-        if rec.status == "On Leave" and rec.leave_application_id is not None and payload.status != "On Leave":
-            raise HTTPException(
-                status_code=400,
-                detail="Approved leave cannot be overwritten by a trainer without Admin intervention",
             )
 
     old_status = rec.status
@@ -414,6 +431,8 @@ async def import_attendance_sheet(
             att_date = date.fromisoformat(date_str)
         except ValueError:
             raise HTTPException(422, f"Row {idx}: invalid date")
+        if len(remarks) > 500:
+            raise HTTPException(422, f"Row {idx}: remarks exceed 500 characters")
         if current_user.role == "trainer" and status_val == "On Leave":
             raise HTTPException(403, f"Row {idx}: leave requires an authorized decision")
         if status_val not in VALID_STATUSES:
@@ -440,7 +459,11 @@ async def import_attendance_sheet(
         seen.add(key)
         staged.append((idx, learner, batch, att_date, status_val, remarks))
 
+    lock_learners(db, [entry[1].id for entry in staged])
     for idx, learner, batch, att_date, status_val, remarks in staged:
+        require_interval(db, learner.id, batch.id, att_date, att_date)
+        if status_val == "On Leave":
+            raise HTTPException(409, "Use the leave approval workflow")
         existing = (
             db.query(Attendance)
             .filter(
@@ -451,7 +474,11 @@ async def import_attendance_sheet(
             .first()
         )
         if existing:
-            if existing.status == "On Leave" and existing.leave_application_id is not None and current_user.role == "trainer":
+            if current_user.role == "trainer":
+                window = get_int_setting(db, "trainer_correction_window_days", 3)
+                if not 0 <= (date.today() - att_date).days <= window:
+                    raise HTTPException(403, f"Row {idx}: outside the correction period")
+            if existing.leave_application_id is not None:
                 raise HTTPException(403, f"Row {idx}: protected attendance")
             if existing.status != status_val:
                 old_st = existing.status

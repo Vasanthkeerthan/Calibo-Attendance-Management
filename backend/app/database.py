@@ -15,7 +15,8 @@ def _build_engine(database_url: str):
     if database_url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
     else:
-        engine_kwargs["pool_recycle"] = 1800
+        engine_kwargs.update(pool_recycle=1800, isolation_level="READ COMMITTED")
+        connect_args = {"init_command": "SET SESSION time_zone='+00:00', innodb_lock_wait_timeout=5"}
 
     engine = create_engine(database_url, connect_args=connect_args, **engine_kwargs)
 
@@ -39,5 +40,8 @@ def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:
         yield db
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()

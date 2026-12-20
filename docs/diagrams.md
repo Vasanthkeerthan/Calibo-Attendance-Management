@@ -92,6 +92,8 @@ erDiagram
     learners ||--o{ attendance : "records"
     batches ||--o{ attendance : "batch_records"
     users ||--o{ attendance : "marked_by"
+    leave_applications o|--o{ attendance : "synchronizes"
+    users ||--o{ attendance_audit_logs : "changed_by"
     attendance ||--o{ attendance_audit_logs : "audit_trail"
     learners ||--o{ leave_applications : "requests"
     batches ||--o{ leave_applications : "batch_leaves"
@@ -99,3 +101,5 @@ erDiagram
     users ||--o{ leave_approvals : "acted_by"
     users ||--o{ notifications : "receives"
 ```
+
+See [database design](DATABASE_DESIGN.md) for standalone holiday and settings tables, constraints and transaction boundaries.

@@ -1,3 +1,4 @@
+from collections import defaultdict
 import io
 from datetime import date, timedelta
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -7,6 +8,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.services.access import assignment_start, batch_scope, current_memberships, individual_assignment, scoped_records
+from app.services.transactions import lock_learners
 from app.services.sheets import read_sheet
 from app.database import get_db
 from app.deps import get_current_user, require_roles
@@ -37,6 +39,7 @@ from app.security import hash_password
 from app.services.common import (
     compute_attendance_summary,
     ensure_default_settings,
+    read_settings,
     generate_code,
     get_bool_setting,
     get_holiday_dates,
@@ -61,18 +64,21 @@ def admin_dashboard(
     total_trainers = db.query(Trainer).filter(Trainer.status == "Active").count()
     active_batches = db.query(Batch).filter(Batch.status == "Active").count()
 
-    today_records = db.query(Attendance).filter(Attendance.attendance_date == today).all()
-    present_today = sum(1 for r in today_records if r.status in ("Present", "Late"))
-    absent_today = sum(1 for r in today_records if r.status == "Absent")
-    on_leave_today = sum(1 for r in today_records if r.status == "On Leave")
-
     pending_leaves = db.query(LeaveApplication).filter(LeaveApplication.status == "Pending").count()
 
     # Overall academy attendance % (last 30 days)
     start_30 = today - timedelta(days=30)
     holidays_30 = get_holiday_dates(db, start_30, today)
     working_days_30 = iter_working_days(start_30, today, holidays_30)
-    records_30 = db.query(Attendance).filter(Attendance.attendance_date >= start_30, Attendance.attendance_date <= today).all()
+    records_30 = db.query(Attendance.batch_id, Attendance.attendance_date, Attendance.status).filter(
+        Attendance.attendance_date >= start_30, Attendance.attendance_date <= today).all()
+    by_day, by_batch = defaultdict(list), defaultdict(list)
+    for record in records_30:
+        by_day[record.attendance_date].append(record)
+        by_batch[record.batch_id].append(record)
+    present_today = sum(r.status in ("Present", "Late") for r in by_day[today])
+    absent_today = sum(r.status == "Absent" for r in by_day[today])
+    on_leave_today = sum(r.status == "On Leave" for r in by_day[today])
 
     # Aggregate across active learners
     total_working_slots = len(working_days_30) * max(total_learners, 1)
@@ -81,9 +87,11 @@ def admin_dashboard(
     # Batch breakdown
     batches = db.query(Batch).order_by(Batch.id).all()
     batch_stats = []
+    counts = dict(db.query(LearnerBatch.batch_id, func.count()).filter(
+        LearnerBatch.is_active.is_(True)).group_by(LearnerBatch.batch_id).all())
     for b in batches:
-        b_learners = db.query(LearnerBatch).filter(LearnerBatch.batch_id == b.id, LearnerBatch.is_active.is_(True)).count()
-        b_recs = [r for r in records_30 if r.batch_id == b.id]
+        b_learners = counts.get(b.id, 0)
+        b_recs = by_batch[b.id]
         b_days = len(iter_working_days(max(b.start_date, start_30), today, holidays_30)) * max(b_learners, 1)
         b_sum = compute_attendance_summary(b_recs, b_days)
         batch_stats.append(
@@ -98,11 +106,11 @@ def admin_dashboard(
             }
         )
 
-    # Last 7 working days trend
+    # Recorded dates in the last ten calendar days
     trend = []
     for offset in range(9, -1, -1):
         d = today - timedelta(days=offset)
-        day_recs = db.query(Attendance).filter(Attendance.attendance_date == d).all()
+        day_recs = by_day[d]
         if not day_recs:
             continue
         trend.append(
@@ -719,6 +727,7 @@ def transfer_learner_batch(
     db: Session = Depends(get_db),
 ):
     """Transfer learner to a new batch while preserving historical LearnerBatch and Attendance records."""
+    lock_learners(db, [learner_id])
     learner = db.query(Learner).filter(Learner.id == learner_id).first()
     if not learner:
         raise HTTPException(status_code=404, detail="Learner not found")
@@ -729,12 +738,26 @@ def transfer_learner_batch(
 
     transfer_date = payload.assigned_date or date.today()
     current_lb = get_learner_active_assignment(db, learner.id)
-    if current_lb and current_lb.batch_id == new_batch.id:
-        raise HTTPException(status_code=400, detail="Learner is already assigned to this batch")
-
+    # Temporary safety gate: no backdating, scheduling or movement of existing records.
+    if transfer_date != date.today() or not new_batch.start_date <= transfer_date <= new_batch.end_date:
+        raise HTTPException(409, "Transfer requires a current date in the target batch")
+    if transfer_date < learner.joining_date or (current_lb and (
+            current_lb.batch_id == new_batch.id or current_lb.assigned_date >= transfer_date)):
+        raise HTTPException(409, "Assignment already exists or transfer date is ambiguous")
+    closed_overlap = db.query(LearnerBatch).filter(
+        LearnerBatch.learner_id == learner.id, LearnerBatch.is_active.is_(False),
+        LearnerBatch.end_date.is_(None) | (LearnerBatch.end_date >= transfer_date)).first()
+    marks = db.query(Attendance).filter(Attendance.learner_id == learner.id,
+                                        Attendance.attendance_date >= transfer_date).first()
+    leave = db.query(LeaveApplication).filter(
+        LeaveApplication.learner_id == learner.id, LeaveApplication.to_date >= transfer_date,
+        LeaveApplication.status.in_(["Pending", "Approved"])).first()
+    if marks or leave or closed_overlap:
+        raise HTTPException(409, "Attendance, leave or assignment history requires review before transfer")
     if current_lb:
         current_lb.is_active = False
-        current_lb.end_date = transfer_date
+        current_lb.end_date = transfer_date - timedelta(days=1)
+        db.flush()
 
     db.add(
         LearnerBatch(
@@ -930,7 +953,7 @@ def get_settings_endpoint(
     _: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
-    raw = ensure_default_settings(db)
+    raw = read_settings(db)
     return {
         "trainer_can_approve_leave": raw.get("trainer_can_approve_leave", "true").lower() == "true",
         "trainer_correction_window_days": int(raw.get("trainer_correction_window_days", "3")),

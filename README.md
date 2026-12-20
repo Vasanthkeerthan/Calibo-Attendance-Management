@@ -2,7 +2,7 @@
 
 Calibo AI Academy brings attendance, leave review and reporting into one workspace. Administrators manage academy records, trainers mark attendance for assigned batches, and learners track their own attendance and leave requests.
 
-**Project status** — The frontend redesign and Calibo branding are implemented. The final business requirements document (BRD) compliance audit is pending.
+**Project status** — The frontend redesign and Calibo branding are implemented. The BRD audit and isolated MySQL reliability checks are documented in [Increment 2](docs/INCREMENT_2_REPORT.md). Full compliance is pending.
 
 ## What each role can do
 
@@ -41,7 +41,7 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 
 Edit the ignored `backend/.env` locally. Set `DATABASE_URL` to a SQLAlchemy MySQL URL using the PyMySQL driver, with a dedicated database and user. Explicitly set `APP_ENV=development` for local use. Set `JWT_SECRET_KEY` to a fresh private random key (for example 32 random bytes encoded as hex). Replace all placeholders. Existing sessions require a fresh login. Check `CORS_ORIGINS` for the frontend origin. Keep private values out of source control.
 
-From `backend`, run the following after confirming the database target. Use a pre-created disposable development database. The optional seed command creates tables and prompts for a new administrator password on an empty database. Other synthetic accounts have random inaccessible passwords. Create additional interactive accounts as administrator. Skip seeding for an existing database. Never seed production.
+From `backend`, run the following after confirming the database target. Use a pre-created disposable development database. Apply [reviewed Alembic migrations](docs/DATABASE_MIGRATION_GUIDE.md) through 003 first. The optional seed command checks the MySQL revision and prompts for a new administrator password on an empty database. Other synthetic accounts have random inaccessible passwords. Create additional interactive accounts as administrator. Skip seeding for an existing database. Never seed production.
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.seed
@@ -73,6 +73,8 @@ npm run scan
 ```
 
 The production build goes to `frontend/dist`. Run `npm run capture` for additional screenshots. Local review outputs under `phase3-local` are ignored.
+
+For a separate disposable MySQL 8 test server, run `backend\.venv\Scripts\python.exe backend\mysql_lab.py --browser` from the repository root. The lab requires an installed MySQL server binary and does not use a running academy database. See the [migration guide](docs/DATABASE_MIGRATION_GUIDE.md) and [test evidence](docs/MYSQL_INTEGRATION_REPORT.md).
 
 ## Known limitations
 
