@@ -286,10 +286,9 @@ try {
     const email = await page.locator("#identifier").inputValue();
     await go("/forgot-password");
     await fill("Registered Email", email);
-    await click("Generate Reset Token");
-    await fill("New Password", randomUUID());
-    await click("Reset Password");
-    await page.getByText(/Password has been reset/).waitFor();
+    await click("Check Recovery Options");
+    await page.getByText(/Contact your academy administrator/).waitFor();
+    assert.equal(await page.locator("input[type=password]").count(), 0);
     console.log("Sign out, signed-out guard and password recovery");
     assert.deepEqual(errors, [[503, "/api/admin/dashboard"]]);
     console.log("Loading, expected 503, retry");

@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.services.access import scoped_records
 from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.models import (
@@ -126,7 +127,7 @@ async def apply_for_leave(
         ext = Path(attachment.filename).suffix.lower()
         safe_name = f"{uuid.uuid4().hex}{ext}"
         dest = leaves_dir / safe_name
-        data = await attachment.read()
+        data = await attachment.read(5 * 1024 * 1024 + 1)
         if len(data) > 5 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Attachment exceeds 5 MB limit")
         dest.write_bytes(data)
@@ -187,18 +188,9 @@ def list_leaves(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    query = db.query(LeaveApplication)
-
-    if current_user.role == "learner":
-        if not current_user.learner_profile:
-            return []
-        query = query.filter(LeaveApplication.learner_id == current_user.learner_profile.id)
-    elif current_user.role == "trainer":
-        trainer = current_user.trainer_profile
-        batch_ids = get_trainer_batch_ids(db, trainer.id) if trainer else []
-        if not batch_ids:
-            return []
-        query = query.filter(LeaveApplication.batch_id.in_(batch_ids))
+    query = scoped_records(db.query(LeaveApplication), LeaveApplication, db, current_user)
+    if current_user.role == "learner" and learner_id not in (None, current_user.learner_profile.id):
+        raise HTTPException(403, "Access denied")
 
     if status:
         query = query.filter(LeaveApplication.status == status)
@@ -221,17 +213,9 @@ def get_leave_details(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    la = db.query(LeaveApplication).filter(LeaveApplication.id == leave_id).first()
+    la = scoped_records(db.query(LeaveApplication), LeaveApplication, db, current_user).filter_by(id=leave_id).first()
     if not la:
         raise HTTPException(status_code=404, detail="Leave application not found")
-
-    if current_user.role == "learner":
-        if not current_user.learner_profile or la.learner_id != current_user.learner_profile.id:
-            raise HTTPException(status_code=403, detail="Access denied")
-    elif current_user.role == "trainer":
-        trainer = current_user.trainer_profile
-        if not trainer or la.batch_id not in get_trainer_batch_ids(db, trainer.id):
-            raise HTTPException(status_code=403, detail="Access denied")
 
     return _serialize_leave(db, la)
 
@@ -242,21 +226,14 @@ def download_leave_attachment(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    la = db.query(LeaveApplication).filter(LeaveApplication.id == leave_id).first()
+    la = scoped_records(db.query(LeaveApplication), LeaveApplication, db, current_user).filter_by(id=leave_id).first()
     if not la or not la.attachment_path:
         raise HTTPException(status_code=404, detail="Attachment not found")
 
-    if current_user.role == "learner":
-        if not current_user.learner_profile or la.learner_id != current_user.learner_profile.id:
-            raise HTTPException(status_code=403, detail="Access denied")
-    elif current_user.role == "trainer":
-        trainer = current_user.trainer_profile
-        if not trainer or la.batch_id not in get_trainer_batch_ids(db, trainer.id):
-            raise HTTPException(status_code=403, detail="Access denied")
-
-    file_path = get_settings().upload_path / la.attachment_path
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail="File missing on server")
+    root = (get_settings().upload_path / "leaves").resolve()
+    file_path = (get_settings().upload_path / la.attachment_path).resolve()
+    if file_path.parent != root or not file_path.is_file():
+        raise HTTPException(404, "Attachment not found")
     return FileResponse(path=str(file_path), filename=file_path.name)
 
 
@@ -267,7 +244,7 @@ def decide_leave(
     current_user: User = Depends(require_roles("admin", "trainer")),
     db: Session = Depends(get_db),
 ):
-    la = db.query(LeaveApplication).filter(LeaveApplication.id == leave_id).first()
+    la = scoped_records(db.query(LeaveApplication), LeaveApplication, db, current_user).filter_by(id=leave_id).first()
     if not la:
         raise HTTPException(status_code=404, detail="Leave application not found")
 
@@ -365,7 +342,7 @@ def cancel_leave(
     db: Session = Depends(get_db),
 ):
     learner = current_user.learner_profile
-    la = db.query(LeaveApplication).filter(LeaveApplication.id == leave_id).first()
+    la = scoped_records(db.query(LeaveApplication), LeaveApplication, db, current_user).filter_by(id=leave_id).first()
     if not la:
         raise HTTPException(status_code=404, detail="Leave application not found")
     if not learner or la.learner_id != learner.id:

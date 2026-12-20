@@ -11,7 +11,7 @@ class Base(DeclarativeBase):
 
 def _build_engine(database_url: str):
     connect_args = {}
-    engine_kwargs: dict = {"pool_pre_ping": True}
+    engine_kwargs: dict = {"pool_pre_ping": True, "hide_parameters": True}
     if database_url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
     else:

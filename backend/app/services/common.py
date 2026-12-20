@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -143,7 +143,8 @@ def compute_attendance_summary(
 def get_trainer_batch_ids(db: Session, trainer_id: int) -> list[int]:
     rows = (
         db.query(TrainerBatch.batch_id)
-        .filter(TrainerBatch.trainer_id == trainer_id, TrainerBatch.is_active.is_(True))
+        .filter(TrainerBatch.trainer_id == trainer_id, TrainerBatch.is_active.is_(True),
+                TrainerBatch.assigned_at <= datetime.now(timezone.utc).replace(tzinfo=None))
         .all()
     )
     return [r[0] for r in rows]

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { apiRequest } from "../../api/client";
+import { apiRequest, setStoredToken } from "../../api/client";
 
 export function ChangePasswordPage() {
   const [currentPassword, setCurrentPassword] = useState("");
@@ -17,13 +17,14 @@ export function ChangePasswordPage() {
       return;
     }
     try {
-      const res = await apiRequest<{ message: string }>("/api/auth/change-password", {
+      const res = await apiRequest<{ message: string; access_token: string }>("/api/auth/change-password", {
         method: "POST",
         body: JSON.stringify({
           current_password: currentPassword,
           new_password: newPassword,
         }),
       });
+      setStoredToken(res.access_token);
       setMsg(res.message);
       setCurrentPassword("");
       setNewPassword("");

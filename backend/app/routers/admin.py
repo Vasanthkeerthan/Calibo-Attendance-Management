@@ -1,12 +1,13 @@
-import csv
 import io
 from datetime import date, timedelta
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.services.access import assignment_start, batch_scope, current_memberships, individual_assignment, scoped_records
+from app.services.sheets import read_sheet
 from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.models import (
@@ -191,7 +192,7 @@ def trainer_dashboard(
     on_leave_today = sum(1 for r in today_records if r.status == "On Leave")
 
     pending_leaves = (
-        db.query(LeaveApplication)
+        scoped_records(db.query(LeaveApplication), LeaveApplication, db, current_user)
         .filter(LeaveApplication.batch_id.in_(batch_ids), LeaveApplication.status == "Pending")
         .count()
         if batch_ids
@@ -200,17 +201,18 @@ def trainer_dashboard(
 
     batch_stats = []
     for b in assigned_batches:
+        visible_from = max(start_30, assignment_start(db, current_user, b.id))
         b_learners = db.query(LearnerBatch).filter(LearnerBatch.batch_id == b.id, LearnerBatch.is_active.is_(True)).count()
         b_recs = (
             db.query(Attendance)
             .filter(
                 Attendance.batch_id == b.id,
-                Attendance.attendance_date >= start_30,
+                Attendance.attendance_date >= visible_from,
                 Attendance.attendance_date <= today,
             )
             .all()
         )
-        b_days = len(iter_working_days(max(b.start_date, start_30), today, holidays_30)) * max(b_learners, 1)
+        b_days = len(iter_working_days(max(b.start_date, visible_from), today, holidays_30)) * max(b_learners, 1)
         b_sum = compute_attendance_summary(b_recs, b_days)
         batch_stats.append(
             {
@@ -409,14 +411,10 @@ def list_batch_learners(
     current_user: User = Depends(require_roles("admin", "trainer")),
     db: Session = Depends(get_db),
 ):
+    batch_scope(db, current_user, batch_id)
     batch = db.query(Batch).filter(Batch.id == batch_id).first()
     if not batch:
         raise HTTPException(status_code=404, detail="Batch not found")
-
-    if current_user.role == "trainer":
-        trainer = current_user.trainer_profile
-        if not trainer or batch_id not in get_trainer_batch_ids(db, trainer.id):
-            raise HTTPException(status_code=403, detail="You are not assigned to this batch")
 
     rows = (
         db.query(Learner, User, LearnerBatch)
@@ -544,8 +542,15 @@ def update_trainer(
 
 def _apply_trainer_batches(db: Session, trainer_id: int, batch_ids: list[int]) -> None:
     allow_multi = get_bool_setting(db, "allow_multiple_trainers_per_batch", True)
-    db.query(TrainerBatch).filter(TrainerBatch.trainer_id == trainer_id).delete()
-    for bid in set(batch_ids):
+    existing = db.query(TrainerBatch).filter_by(trainer_id=trainer_id).all()
+    retained = set()
+    for link in existing:
+        if link.batch_id in batch_ids and link.is_active:
+            retained.add(link.batch_id)
+        else:
+            db.delete(link)
+    db.flush()
+    for bid in set(batch_ids) - retained:
         batch = db.query(Batch).filter(Batch.id == bid).first()
         if not batch:
             raise HTTPException(status_code=404, detail=f"Batch {bid} not found")
@@ -607,18 +612,15 @@ def list_learners(
     current_user: User = Depends(require_roles("admin", "trainer")),
     db: Session = Depends(get_db),
 ):
-    learners = db.query(Learner).order_by(Learner.id.desc()).all()
+    query = db.query(Learner)
     if current_user.role == "trainer":
-        trainer = current_user.trainer_profile
-        allowed_batches = set(get_trainer_batch_ids(db, trainer.id)) if trainer else set()
-        results = []
-        for lrn in learners:
-            data = _serialize_learner(db, lrn)
-            if data["batch_id"] in allowed_batches and (batch_id is None or data["batch_id"] == batch_id):
-                results.append(data)
-        return results
-
+        ids = current_memberships(db, current_user, batch_id).with_entities(LearnerBatch.learner_id)
+        query = query.filter(Learner.id.in_(ids))
+    learners = query.order_by(Learner.id.desc()).all()
     results = [_serialize_learner(db, lrn) for lrn in learners]
+    if current_user.role == "trainer":
+        allowed = batch_scope(db, current_user, batch_id)
+        return [r for r in results if r["batch_id"] in allowed]
     if batch_id is not None:
         results = [r for r in results if r["batch_id"] == batch_id]
     return results
@@ -750,13 +752,17 @@ def transfer_learner_batch(
 @router.get("/api/learners/{learner_id}/batch-history")
 def learner_batch_history(
     learner_id: int,
-    _: User = Depends(require_roles("admin", "trainer")),
+    current_user: User = Depends(require_roles("admin", "trainer")),
     db: Session = Depends(get_db),
 ):
+    filters = [LearnerBatch.learner_id == learner_id]
+    if current_user.role == "trainer":
+        assignment = individual_assignment(db, current_user, learner_id)
+        filters.append(LearnerBatch.id == assignment.id)
     rows = (
         db.query(LearnerBatch, Batch)
         .join(Batch, LearnerBatch.batch_id == Batch.id)
-        .filter(LearnerBatch.learner_id == learner_id)
+        .filter(*filters)
         .order_by(LearnerBatch.assigned_date.desc(), LearnerBatch.id.desc())
         .all()
     )
@@ -781,7 +787,6 @@ def download_learner_import_template(_: User = Depends(require_roles("admin"))):
     ws = wb.active
     ws.title = "Learners"
     ws.append(["full_name", "email", "mobile", "batch_name", "joining_date", "password"])
-    ws.append(["Aarav Sharma", "aarav.sharma@calibo.ai", "+91-9876543210", "DIET Path-1 Batch-1", date.today().isoformat(), "Learner@123"])
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
@@ -798,25 +803,7 @@ async def import_learners(
     _: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
-    content = await file.read()
-    filename = (file.filename or "").lower()
-    rows: list[dict[str, str]] = []
-
-    if filename.endswith(".csv"):
-        text = content.decode("utf-8-sig")
-        reader = csv.DictReader(io.StringIO(text))
-        rows = [{(k or "").strip().lower(): (v or "").strip() for k, v in row.items()} for row in reader]
-    elif filename.endswith(".xlsx"):
-        wb = load_workbook(io.BytesIO(content), data_only=True)
-        ws = wb.active
-        headers = [str(cell.value or "").strip().lower() for cell in next(ws.iter_rows(min_row=1, max_row=1))]
-        for row in ws.iter_rows(min_row=2, values_only=True):
-            if not any(row):
-                continue
-            rows.append({headers[i]: str(row[i] or "").strip() for i in range(len(headers))})
-    else:
-        raise HTTPException(status_code=400, detail="Upload a .csv or .xlsx file")
-
+    rows = await read_sheet(file)
     created = 0
     errors: list[str] = []
     for idx, row in enumerate(rows, start=2):
@@ -825,7 +812,10 @@ async def import_learners(
         mobile = row.get("mobile", "") or "+91-0000000000"
         batch_name = row.get("batch_name", "")
         joining_str = row.get("joining_date", "") or date.today().isoformat()
-        password = row.get("password", "") or "Learner@123"
+        password = row.get("password", "")
+        if len(password) < 6 or len(password.encode()) > 72:
+            errors.append(f"Row {idx}: supply a password of 6 or more characters and at most 72 bytes")
+            continue
 
         if not full_name or not email:
             errors.append(f"Row {idx}: full_name and email are required")

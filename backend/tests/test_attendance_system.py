@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import io
 import pytest
 from fastapi.testclient import TestClient
@@ -47,7 +47,8 @@ def client(tmp_path):
         db.add_all([tr1, tr2, lrn, b1, b2])
         db.flush()
 
-        db.add(TrainerBatch(trainer_id=tr1.id, batch_id=b1.id, is_active=True))
+        db.add(TrainerBatch(trainer_id=tr1.id, batch_id=b1.id, is_active=True,
+                            assigned_at=datetime.combine(b1.start_date, datetime.min.time())))
         db.add(TrainerBatch(trainer_id=tr2.id, batch_id=b2.id, is_active=True))
         db.add(LearnerBatch(learner_id=lrn.id, batch_id=b1.id, assigned_date=date.today() - timedelta(days=20), is_active=True))
         db.commit()

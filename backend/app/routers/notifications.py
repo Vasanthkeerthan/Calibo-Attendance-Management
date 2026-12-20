@@ -3,9 +3,18 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user
-from app.models import Notification, User
+from app.models import LeaveApplication, Notification, User
+from app.services.access import scoped_records
 
 router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
+
+
+def visible_notifications(db: Session, user: User):
+    query = db.query(Notification).filter(Notification.user_id == user.id)
+    if user.role == "trainer":
+        leaves = scoped_records(db.query(LeaveApplication.id), LeaveApplication, db, user)
+        query = query.filter(Notification.type == "leave_submitted", Notification.reference_id.in_(leaves))
+    return query
 
 
 @router.get("")
@@ -14,8 +23,7 @@ def list_notifications(
     db: Session = Depends(get_db),
 ):
     rows = (
-        db.query(Notification)
-        .filter(Notification.user_id == current_user.id)
+        visible_notifications(db, current_user)
         .order_by(Notification.created_at.desc())
         .limit(40)
         .all()
@@ -45,8 +53,8 @@ def mark_notification_read(
     db: Session = Depends(get_db),
 ):
     notif = (
-        db.query(Notification)
-        .filter(Notification.id == notification_id, Notification.user_id == current_user.id)
+        visible_notifications(db, current_user)
+        .filter(Notification.id == notification_id)
         .first()
     )
     if not notif:
@@ -61,7 +69,7 @@ def mark_all_notifications_read(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    db.query(Notification).filter(Notification.user_id == current_user.id, Notification.is_read.is_(False)).update(
+    visible_notifications(db, current_user).filter(Notification.is_read.is_(False)).update(
         {"is_read": True}
     )
     db.commit()

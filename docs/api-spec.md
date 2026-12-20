@@ -1,13 +1,13 @@
 # REST API Reference — Calibo AI Academy
 
-Interactive OpenAPI / Swagger documentation is served live by FastAPI at `/docs` and `/redoc`.
+Interactive OpenAPI / Swagger documentation is available outside production at `/docs` and `/redoc`.
 
 ## Authentication (`/api/auth`)
 - `POST /api/auth/login` — Authenticate with username or email + password; returns JWT access token and user profile.
 - `GET /api/auth/me` — Get current authenticated user profile (plus trainer/learner details).
-- `POST /api/auth/change-password` — Update password for current user.
-- `POST /api/auth/forgot-password` — Generate a password reset token.
-- `POST /api/auth/reset-password` — Reset password using reset token.
+- `POST /api/auth/change-password` — Invalidate previous sessions, clear pending recovery and return a replacement access_token.
+- `POST /api/auth/forgot-password` — Return generic administrator guidance. Public token issuance is disabled.
+- `POST /api/auth/reset-password` — Disabled (403) outside isolated test delivery.
 
 ## Admin Management (`/api/admin`)
 - `GET /api/admin/dashboard` — Academy KPIs, today's summary, batch comparison, and recorded dates in the ten-calendar-day window ending today.

@@ -7,31 +7,18 @@ from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from sqlalchemy.orm import Session
 
+from app.services.access import assignment_start, batch_scope, individual_assignment, scoped_records
 from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.models import Attendance, Batch, Learner, LearnerBatch, LeaveApplication, User
 from app.services.common import (
     compute_attendance_summary,
     get_holiday_dates,
-    get_trainer_batch_ids,
+
     iter_working_days,
 )
 
 router = APIRouter(prefix="/api/reports", tags=["Reports & Analytics"])
-
-
-def _check_batch_scope(db: Session, user: User, batch_id: int | None) -> list[int] | None:
-    if user.role == "admin":
-        return [batch_id] if batch_id is not None else None
-    if user.role == "trainer":
-        trainer = user.trainer_profile
-        allowed = get_trainer_batch_ids(db, trainer.id) if trainer else []
-        if batch_id is not None:
-            if batch_id not in allowed:
-                raise HTTPException(status_code=403, detail="You are not assigned to this batch")
-            return [batch_id]
-        return allowed
-    raise HTTPException(status_code=403, detail="Access denied")
 
 
 @router.get("/daily")
@@ -41,7 +28,8 @@ def daily_report(
     current_user: User = Depends(require_roles("admin", "trainer")),
     db: Session = Depends(get_db),
 ):
-    _check_batch_scope(db, current_user, batch_id)
+    if report_date < assignment_start(db, current_user, batch_id):
+        raise HTTPException(403, "Access denied")
     batch = db.query(Batch).filter(Batch.id == batch_id).first()
     if not batch:
         raise HTTPException(status_code=404, detail="Batch not found")
@@ -98,7 +86,7 @@ def weekly_report(
 ):
     end_d = date.today() if start_date is None else (start_date + timedelta(days=6))
     start_d = (end_d - timedelta(days=6)) if start_date is None else start_date
-    scoped_batches = _check_batch_scope(db, current_user, batch_id)
+    scoped_batches = batch_scope(db, current_user, batch_id)
 
     holidays = get_holiday_dates(db, start_d, end_d)
     working_days = iter_working_days(start_d, end_d, holidays)
@@ -114,7 +102,7 @@ def weekly_report(
             return {"start_date": start_d.isoformat(), "end_date": end_d.isoformat(), "daily_breakdown": [], "rows": []}
         query = query.filter(Attendance.batch_id.in_(scoped_batches))
 
-    records = query.all()
+    records = scoped_records(query, Attendance, db, current_user).all()
 
     daily_map: dict[str, dict] = {}
     cur = start_d
@@ -166,14 +154,16 @@ def monthly_report(
     current_user: User = Depends(require_roles("admin", "trainer")),
     db: Session = Depends(get_db),
 ):
-    _check_batch_scope(db, current_user, batch_id)
+    batch_scope(db, current_user, batch_id)
     batch = db.query(Batch).filter(Batch.id == batch_id).first()
     if not batch:
         raise HTTPException(status_code=404, detail="Batch not found")
 
     last_day = calendar.monthrange(year, month)[1]
-    start_d = date(year, month, 1)
+    start_d = max(date(year, month, 1), assignment_start(db, current_user, batch_id))
     end_d = date(year, month, last_day)
+    if start_d > end_d:
+        raise HTTPException(403, "Access denied")
     today = date.today()
     effective_end = min(end_d, today) if (year == today.year and month == today.month) else end_d
 
@@ -229,35 +219,25 @@ def monthly_report(
 
 @router.get("/individual")
 def individual_learner_report(
+    batch_id: int | None = None,
     learner_id: int | None = None,
     month: int | None = None,
     year: int | None = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if current_user.role == "learner":
-        if not current_user.learner_profile:
-            raise HTTPException(status_code=404, detail="Learner profile not found")
-        target_learner = current_user.learner_profile
-    else:
-        if learner_id is None:
-            raise HTTPException(status_code=400, detail="learner_id is required")
-        target_learner = db.query(Learner).filter(Learner.id == learner_id).first()
-        if not target_learner:
-            raise HTTPException(status_code=404, detail="Learner not found")
-
-    active_lb = (
-        db.query(LearnerBatch)
-        .filter(LearnerBatch.learner_id == target_learner.id, LearnerBatch.is_active.is_(True))
-        .first()
-    )
-    batch = db.query(Batch).filter(Batch.id == active_lb.batch_id).first() if active_lb else None
-
-    if current_user.role == "trainer":
-        trainer = current_user.trainer_profile
-        allowed = get_trainer_batch_ids(db, trainer.id) if trainer else []
-        if not batch or batch.id not in allowed:
-            raise HTTPException(status_code=403, detail="You can only view learners in your assigned batches")
+    if current_user.role == "learner" and learner_id is None:
+        learner_id = current_user.learner_profile.id
+    if learner_id is None:
+        raise HTTPException(400, "learner_id is required")
+    active_lb = individual_assignment(db, current_user, learner_id)
+    if batch_id is not None and current_user.role != "admin":
+        if not active_lb or batch_id != active_lb.batch_id:
+            raise HTTPException(403, "Access denied")
+    target_learner = db.get(Learner, learner_id)
+    if not target_learner:
+        raise HTTPException(404, "Learner not found")
+    batch = db.get(Batch, active_lb.batch_id) if active_lb else None
 
     today = date.today()
     if month and year:
@@ -267,14 +247,25 @@ def individual_learner_report(
         start_d = batch.start_date if batch else target_learner.joining_date
         end_d = today
 
-    effective_end = min(end_d, today) if end_d > today else end_d
+    attendance_query = db.query(Attendance).filter_by(learner_id=learner_id)
+    leave_query = db.query(LeaveApplication).filter_by(learner_id=learner_id)
+    if current_user.role == "trainer":
+        visible_from = max(active_lb.assigned_date, assignment_start(db, current_user, active_lb.batch_id))
+        start_d = max(start_d, visible_from)
+        end_d = min(end_d, active_lb.end_date or date.max)
+        attendance_query = attendance_query.filter_by(batch_id=active_lb.batch_id)
+        leave_query = leave_query.filter(
+            LeaveApplication.batch_id == active_lb.batch_id,
+            LeaveApplication.from_date >= visible_from,
+            LeaveApplication.to_date <= (active_lb.end_date or date.max),
+        )
+    effective_end = min(end_d, today)
     holidays = get_holiday_dates(db, start_d, effective_end) if effective_end >= start_d else set()
     working_days = iter_working_days(start_d, effective_end, holidays) if effective_end >= start_d else []
 
     records = (
-        db.query(Attendance)
+        attendance_query
         .filter(
-            Attendance.learner_id == target_learner.id,
             Attendance.attendance_date >= start_d,
             Attendance.attendance_date <= end_d,
         )
@@ -284,8 +275,7 @@ def individual_learner_report(
     summary = compute_attendance_summary(records, len(working_days))
 
     leaves = (
-        db.query(LeaveApplication)
-        .filter(LeaveApplication.learner_id == target_learner.id)
+        leave_query
         .order_by(LeaveApplication.submitted_at.desc())
         .all()
     )
@@ -332,7 +322,7 @@ def batch_wise_summary(
     current_user: User = Depends(require_roles("admin", "trainer")),
     db: Session = Depends(get_db),
 ):
-    scoped = _check_batch_scope(db, current_user, None)
+    scoped = batch_scope(db, current_user, None)
     query = db.query(Batch).order_by(Batch.id)
     if scoped is not None:
         if not scoped:
@@ -351,13 +341,14 @@ def batch_wise_summary(
     rows = []
     for b in query.all():
         learner_count = db.query(LearnerBatch).filter(LearnerBatch.batch_id == b.id, LearnerBatch.is_active.is_(True)).count()
-        b_start = max(b.start_date, start_d)
+        visible_from = max(start_d, assignment_start(db, current_user, b.id))
+        b_start = max(b.start_date, visible_from)
         working_days = iter_working_days(b_start, end_d, holidays) if end_d >= b_start else []
         recs = (
             db.query(Attendance)
             .filter(
                 Attendance.batch_id == b.id,
-                Attendance.attendance_date >= start_d,
+                Attendance.attendance_date >= visible_from,
                 Attendance.attendance_date <= end_d,
             )
             .all()
@@ -393,6 +384,7 @@ def export_report(
     current_user: User = Depends(require_roles("admin", "trainer")),
     db: Session = Depends(get_db),
 ):
+    batch_scope(db, current_user, batch_id)
     fmt = format.lower()
     if fmt not in {"xlsx", "csv"}:
         raise HTTPException(status_code=400, detail="Format must be xlsx or csv")

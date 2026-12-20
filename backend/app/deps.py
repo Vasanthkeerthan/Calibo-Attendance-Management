@@ -1,3 +1,4 @@
+import hmac
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
@@ -5,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Batch, LearnerBatch, User
 from app.schemas import UserProfile
-from app.security import decode_access_token
+from app.security import decode_access_token, session_stamp
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -71,18 +72,21 @@ def get_current_user(
             detail="Authentication credentials were not provided",
         )
     payload = decode_access_token(credentials.credentials)
-    if not payload or "user_id" not in payload:
+    if not payload or type(payload.get("user_id")) is not int or not 0 < payload["user_id"] < 2**63:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired authentication token",
         )
 
     user = db.query(User).filter(User.id == int(payload["user_id"])).first()
-    if not user or not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Account is inactive or does not exist",
-        )
+    stamp = payload.get("stamp")
+    if (not user or not user.is_active or user.role not in ("admin", "trainer", "learner")
+            or user.role != payload.get("role") or not isinstance(stamp, str)
+            or not hmac.compare_digest(stamp.encode(), session_stamp(user.password_hash).encode())):
+        raise HTTPException(401, "Invalid or expired authentication token")
+    if ((user.role == "trainer" and (not user.trainer_profile or user.trainer_profile.status != "Active"))
+            or (user.role == "learner" and (not user.learner_profile or user.learner_profile.status != "Active"))):
+        raise HTTPException(403, "Access denied")
     return user
 
 

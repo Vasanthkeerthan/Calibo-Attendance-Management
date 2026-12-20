@@ -1,12 +1,13 @@
 import calendar
-import csv
 import io
 from datetime import date, timedelta
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from sqlalchemy.orm import Session
 
+from app.services.access import assignment_start, batch_scope, scoped_records
+from app.services.sheets import read_sheet
 from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.models import (
@@ -24,8 +25,6 @@ from app.services.common import (
     compute_attendance_summary,
     get_holiday_dates,
     get_int_setting,
-    get_learner_active_assignment,
-    get_trainer_batch_ids,
     is_non_working_day,
     iter_working_days,
 )
@@ -36,14 +35,18 @@ VALID_STATUSES = {"Present", "Absent", "Late", "On Leave"}
 
 
 def _assert_batch_access(db: Session, user: User, batch_id: int) -> Batch:
+    batch_scope(db, user, batch_id)
     batch = db.query(Batch).filter(Batch.id == batch_id).first()
     if not batch:
         raise HTTPException(status_code=404, detail="Batch not found")
-    if user.role == "trainer":
-        trainer = user.trainer_profile
-        if not trainer or batch_id not in get_trainer_batch_ids(db, trainer.id):
-            raise HTTPException(status_code=403, detail="You are not assigned to this batch")
     return batch
+
+
+def _dated_roster(db: Session, day: date):
+    return (db.query(Learner)
+            .join(LearnerBatch, LearnerBatch.learner_id == Learner.id)
+            .filter(Learner.status == "Active", LearnerBatch.assigned_date <= day,
+                    LearnerBatch.end_date.is_(None) | (LearnerBatch.end_date >= day)))
 
 
 @router.get("/sheet")
@@ -54,6 +57,8 @@ def get_attendance_sheet(
     db: Session = Depends(get_db),
 ):
     batch = _assert_batch_access(db, current_user, batch_id)
+    if attendance_date < assignment_start(db, current_user, batch_id):
+        raise HTTPException(403, "Access denied")
     holiday = db.query(Holiday).filter(Holiday.holiday_date == attendance_date).first()
     is_sunday = attendance_date.weekday() == 6
 
@@ -139,6 +144,8 @@ def mark_batch_attendance(
 ):
     _assert_batch_access(db, current_user, payload.batch_id)
 
+    if payload.attendance_date < assignment_start(db, current_user, payload.batch_id):
+        raise HTTPException(403, "Access denied")
     holiday_dates = get_holiday_dates(db, payload.attendance_date, payload.attendance_date)
     if current_user.role == "trainer" and is_non_working_day(payload.attendance_date, holiday_dates):
         raise HTTPException(
@@ -151,25 +158,10 @@ def mark_batch_attendance(
 
     saved = 0
     for item in payload.records:
-        learner = db.query(Learner).filter(Learner.id == item.learner_id).first()
-        if not learner or learner.status != "Active":
-            raise HTTPException(status_code=400, detail=f"Learner {item.learner_id} is inactive or does not exist")
-
-        assigned = (
-            db.query(LearnerBatch)
-            .filter(
-                LearnerBatch.learner_id == learner.id,
-                LearnerBatch.batch_id == payload.batch_id,
-                LearnerBatch.assigned_date <= payload.attendance_date,
-                (LearnerBatch.end_date.is_(None)) | (LearnerBatch.end_date >= payload.attendance_date),
-            )
-            .first()
-        )
-        if not assigned:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Learner {learner.full_name} is not assigned to this batch on {payload.attendance_date}",
-            )
+        learner = _dated_roster(db, payload.attendance_date).filter(
+            LearnerBatch.batch_id == payload.batch_id, Learner.id == item.learner_id).first()
+        if not learner:
+            raise HTTPException(403, "Learner unavailable for this batch and date")
 
         approved_leave = (
             db.query(LeaveApplication)
@@ -195,6 +187,8 @@ def mark_batch_attendance(
 
         # Protect approved leave from casual trainer overwrite
         target_status = item.status
+        if current_user.role == "trainer" and target_status == "On Leave" and not approved_leave:
+            raise HTTPException(403, "Leave requires an authorized decision")
         if approved_leave and target_status != "On Leave":
             if current_user.role == "trainer":
                 raise HTTPException(
@@ -248,7 +242,7 @@ def correct_attendance(
     current_user: User = Depends(require_roles("admin", "trainer")),
     db: Session = Depends(get_db),
 ):
-    rec = db.query(Attendance).filter(Attendance.id == attendance_id).first()
+    rec = scoped_records(db.query(Attendance), Attendance, db, current_user).filter_by(id=attendance_id).first()
     if not rec:
         raise HTTPException(status_code=404, detail="Attendance record not found")
 
@@ -262,6 +256,8 @@ def correct_attendance(
                 status_code=403,
                 detail=f"Trainer correction window ({window_days} days) has expired",
             )
+        if payload.status == "On Leave" and not rec.leave_application_id:
+            raise HTTPException(403, "Leave requires an authorized decision")
         if rec.status == "On Leave" and rec.leave_application_id is not None and payload.status != "On Leave":
             raise HTTPException(
                 status_code=400,
@@ -302,16 +298,11 @@ def list_attendance_history(
         .join(Batch, Attendance.batch_id == Batch.id)
     )
 
-    if current_user.role == "learner":
-        if not current_user.learner_profile:
-            return []
-        query = query.filter(Attendance.learner_id == current_user.learner_profile.id)
-    elif current_user.role == "trainer":
-        trainer = current_user.trainer_profile
-        batch_ids = get_trainer_batch_ids(db, trainer.id) if trainer else []
-        if not batch_ids:
-            return []
-        query = query.filter(Attendance.batch_id.in_(batch_ids))
+    query = scoped_records(query, Attendance, db, current_user)
+    if current_user.role == "learner" and learner_id not in (None, current_user.learner_profile.id):
+        raise HTTPException(403, "Access denied")
+    if current_user.role == "trainer":
+        batch_scope(db, current_user, batch_id)
 
     if batch_id is not None:
         query = query.filter(Attendance.batch_id == batch_id)
@@ -359,12 +350,7 @@ def list_attendance_audit_logs(
         .join(Batch, Attendance.batch_id == Batch.id)
         .join(User, AttendanceAuditLog.changed_by == User.id)
     )
-    if current_user.role == "trainer":
-        trainer = current_user.trainer_profile
-        batch_ids = get_trainer_batch_ids(db, trainer.id) if trainer else []
-        if not batch_ids:
-            return []
-        query = query.filter(Attendance.batch_id.in_(batch_ids))
+    query = scoped_records(query, Attendance, db, current_user)
     if batch_id is not None:
         query = query.filter(Attendance.batch_id == batch_id)
 
@@ -410,72 +396,51 @@ async def import_attendance_sheet(
     current_user: User = Depends(require_roles("admin", "trainer")),
     db: Session = Depends(get_db),
 ):
-    content = await file.read()
-    filename = (file.filename or "").lower()
-    rows: list[dict[str, str]] = []
-
-    if filename.endswith(".csv"):
-        text = content.decode("utf-8-sig")
-        reader = csv.DictReader(io.StringIO(text))
-        rows = [{(k or "").strip().lower(): (v or "").strip() for k, v in row.items()} for row in reader]
-    elif filename.endswith(".xlsx"):
-        wb = load_workbook(io.BytesIO(content), data_only=True)
-        ws = wb.active
-        headers = [str(cell.value or "").strip().lower() for cell in next(ws.iter_rows(min_row=1, max_row=1))]
-        for row in ws.iter_rows(min_row=2, values_only=True):
-            if not any(row):
-                continue
-            rows.append({headers[i]: str(row[i] or "").strip() for i in range(len(headers))})
-    else:
-        raise HTTPException(status_code=400, detail="Please upload a .csv or .xlsx file")
-
-    allowed_batches = (
-        set(get_trainer_batch_ids(db, current_user.trainer_profile.id))
-        if current_user.role == "trainer" and current_user.trainer_profile
-        else None
-    )
-
+    rows = await read_sheet(file)
+    allowed_batches = batch_scope(db, current_user)
+    staged = []
+    seen = set()
+    starts = {bid: assignment_start(db, current_user, bid) for bid in allowed_batches or []}
     imported = 0
-    errors: list[str] = []
     for idx, row in enumerate(rows, start=2):
         learner_code = row.get("learner_code", "")
         email = row.get("email", "").lower()
         batch_name = row.get("batch_name", "")
-        date_str = row.get("attendance_date", "")[:10]
+        date_str = row.get("attendance_date", "")
         status_val = row.get("status", "")
         remarks = row.get("remarks", "")
-
-        learner = (
-            db.query(Learner).filter(Learner.learner_code == learner_code).first()
-            if learner_code
-            else db.query(Learner).join(User).filter(User.email == email).first()
-        )
-        if not learner:
-            errors.append(f"Row {idx}: Learner not found")
-            continue
-
-        batch = db.query(Batch).filter(Batch.batch_name == batch_name).first() if batch_name else None
-        if not batch:
-            lb = get_learner_active_assignment(db, learner.id)
-            batch = db.query(Batch).filter(Batch.id == lb.batch_id).first() if lb else None
-        if not batch:
-            errors.append(f"Row {idx}: Batch not found")
-            continue
-
-        if allowed_batches is not None and batch.id not in allowed_batches:
-            errors.append(f"Row {idx}: Not authorized for batch '{batch.batch_name}'")
-            continue
-
-        if status_val not in VALID_STATUSES:
-            errors.append(f"Row {idx}: Invalid status '{status_val}'")
-            continue
 
         try:
             att_date = date.fromisoformat(date_str)
         except ValueError:
-            errors.append(f"Row {idx}: Invalid date '{date_str}'")
-            continue
+            raise HTTPException(422, f"Row {idx}: invalid date")
+        if current_user.role == "trainer" and status_val == "On Leave":
+            raise HTTPException(403, f"Row {idx}: leave requires an authorized decision")
+        if status_val not in VALID_STATUSES:
+            raise HTTPException(422, f"Row {idx}: invalid status")
 
+        query = (_dated_roster(db, att_date).join(Batch, Batch.id == LearnerBatch.batch_id)
+                 .join(User, User.id == Learner.user_id).filter(User.is_active.is_(True))
+                 .add_entity(Batch))
+        if allowed_batches is not None:
+            query = query.filter(Batch.id.in_([bid for bid, start in starts.items() if start <= att_date]))
+        if learner_code:
+            query = query.filter(Learner.learner_code == learner_code)
+        if email:
+            query = query.filter(User.email == email)
+        if batch_name:
+            query = query.filter(Batch.batch_name == batch_name)
+        matches = query.limit(2).all() if (learner_code or email) and batch_name else []
+        if len(matches) != 1:
+            raise HTTPException(403, f"Row {idx}: unavailable learner or batch")
+        learner, batch = matches[0]
+        key = (learner.id, batch.id, att_date)
+        if key in seen:
+            raise HTTPException(422, f"Row {idx}: duplicate attendance")
+        seen.add(key)
+        staged.append((idx, learner, batch, att_date, status_val, remarks))
+
+    for idx, learner, batch, att_date, status_val, remarks in staged:
         existing = (
             db.query(Attendance)
             .filter(
@@ -487,8 +452,7 @@ async def import_attendance_sheet(
         )
         if existing:
             if existing.status == "On Leave" and existing.leave_application_id is not None and current_user.role == "trainer":
-                errors.append(f"Row {idx}: Approved leave cannot be overwritten")
-                continue
+                raise HTTPException(403, f"Row {idx}: protected attendance")
             if existing.status != status_val:
                 old_st = existing.status
                 existing.status = status_val
@@ -516,7 +480,7 @@ async def import_attendance_sheet(
         imported += 1
 
     db.commit()
-    return {"imported": imported, "errors": errors}
+    return {"imported": imported, "errors": []}
 
 
 @router.get("/my-calendar")

@@ -39,9 +39,9 @@ py -3.12 -m venv .venv
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Edit the ignored `backend/.env` locally. Set `DATABASE_URL` to a SQLAlchemy MySQL URL using the PyMySQL driver, with a dedicated database and user. Set `JWT_SECRET_KEY` to a unique random value. Check `CORS_ORIGINS` for the frontend origin. Keep private values out of source control.
+Edit the ignored `backend/.env` locally. Set `DATABASE_URL` to a SQLAlchemy MySQL URL using the PyMySQL driver, with a dedicated database and user. Explicitly set `APP_ENV=development` for local use. Set `JWT_SECRET_KEY` to a fresh private random key (for example 32 random bytes encoded as hex). Replace all placeholders. Existing sessions require a fresh login. Check `CORS_ORIGINS` for the frontend origin. Keep private values out of source control.
 
-From `backend`, run the following after confirming the database target. The seed command creates the database and tables if needed and inserts sample records when the users table is empty. The database user needs appropriate permissions.
+From `backend`, run the following after confirming the database target. Use a pre-created disposable development database. The optional seed command creates tables and prompts for a new administrator password on an empty database. Other synthetic accounts have random inaccessible passwords. Create additional interactive accounts as administrator. Skip seeding for an existing database. Never seed production.
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.seed
@@ -76,7 +76,7 @@ The production build goes to `frontend/dist`. Run `npm run capture` for addition
 
 ## Known limitations
 
-- The inherited development seed and import flows use predictable defaults. The development recovery API can return reset material directly. Keep these services private and address credential provisioning, recovery and browser token storage before production use.
+- Public password reset is disabled pending trusted delivery. Use the isolated test suite for recovery lifecycle verification. Imported learner rows require an explicit password. Development credentials from previous installations must be rotated separately. See [security review](docs/SECURITY_REVIEW.md) and [Increment 1 results](docs/INCREMENT_1_REPORT.md).
 - Browser tests cover selected workflows in Edge. Automated accessibility checks do not establish full WCAG conformance. Cross-browser, assistive technology and production MySQL validation remain separate checks.
 - The deferred ApexCharts bundle exceeds Vite's default chunk warning threshold. The temporary preview gateway and its access files are local tooling excluded from this repository.
 

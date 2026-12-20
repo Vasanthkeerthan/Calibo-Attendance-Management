@@ -1,4 +1,6 @@
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
@@ -9,6 +11,7 @@ settings = get_settings()
 
 app = FastAPI(
     title=settings.app_name,
+    openapi_url=None if settings.app_env == "production" else "/openapi.json",
     version="1.0.0",
     description="Role-based Attendance & Leave Tracking System for Calibo AI Academy",
 )
@@ -21,6 +24,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request, exc):
+    return JSONResponse({"detail": "Check the submitted fields and try again."}, status_code=422)
+
+
+@app.middleware("http")
+async def private_responses(request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(attendance.router)
@@ -31,6 +47,8 @@ app.include_router(notifications.router)
 
 @app.get("/")
 def root():
+    if settings.app_env == "production":
+        return {"app": settings.app_name}
     return {
         "app": settings.app_name,
         "status": "running",

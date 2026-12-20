@@ -19,7 +19,7 @@ sys.path.insert(0, str(backend))
 with TemporaryDirectory() as folder, socket.socket() as sock:
     folder=str(Path(folder).resolve())
     path = Path(folder) / 'fixture.db'
-    os.environ.update(DATABASE_URL='sqlite:///' + path.as_posix(),
+    os.environ.update(APP_ENV='test', ACCESS_TOKEN_EXPIRE_MINUTES='60', CORS_ORIGINS='', DATABASE_URL='sqlite:///' + path.as_posix(),
                       UPLOAD_DIR=folder, JWT_SECRET_KEY=secrets.token_hex(32))
     from app.database import engine, Base, SessionLocal, settings
     from app.main import app

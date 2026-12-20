@@ -1,3 +1,5 @@
+import secrets
+from app.config import get_settings
 from datetime import date, datetime, timedelta
 import random
 from sqlalchemy.orm import Session
@@ -22,6 +24,8 @@ from app.services.common import create_notification, ensure_default_settings, is
 
 
 def seed_database(db: Session) -> None:
+    if get_settings().app_env == "production":
+        raise RuntimeError("Synthetic seeding is disabled in production")
     """Populate realistic Calibo AI Academy sample data if empty."""
     ensure_default_settings(db)
     if db.query(User).count() > 0:
@@ -34,7 +38,7 @@ def seed_database(db: Session) -> None:
     admin_user = User(
         username="admin",
         email="admin@calibo.ai",
-        password_hash=hash_password("Admin@123"),
+        password_hash=hash_password(secrets.token_urlsafe(32)),
         role="admin",
         is_active=True,
     )
@@ -52,7 +56,7 @@ def seed_database(db: Session) -> None:
         u = User(
             username=uname,
             email=email,
-            password_hash=hash_password("Trainer@123"),
+            password_hash=hash_password(secrets.token_urlsafe(32)),
             role="trainer",
             is_active=True,
         )
@@ -93,7 +97,9 @@ def seed_database(db: Session) -> None:
         (trainers[2].id, batches[3].id),
     ]
     for tid, bid in tb_pairs:
-        db.add(TrainerBatch(trainer_id=tid, batch_id=bid, is_active=True))
+        start = next(b.start_date for b in batches if b.id == bid)
+        db.add(TrainerBatch(trainer_id=tid, batch_id=bid, is_active=True,
+                            assigned_at=datetime.combine(min(start, today), datetime.min.time())))
 
     # 4. Holidays
     holiday_1 = today - timedelta(days=14)
@@ -136,7 +142,7 @@ def seed_database(db: Session) -> None:
         u = User(
             username=uname,
             email=email,
-            password_hash=hash_password("Learner@123"),
+            password_hash=hash_password(secrets.token_urlsafe(32)),
             role="learner",
             is_active=True,
         )
@@ -334,25 +340,17 @@ def seed_database(db: Session) -> None:
 
 
 if __name__ == "__main__":
-    from sqlalchemy import create_engine, text
-    from sqlalchemy.engine.url import make_url
-    from app.config import get_settings
-
-    url = make_url(get_settings().database_url)
-    if url.drivername.startswith("mysql") and url.database:
-        server_url = url.set(database=None)
-        tmp_engine = create_engine(server_url)
-        with tmp_engine.connect() as conn:
-            conn.execute(
-                text(
-                    f"CREATE DATABASE IF NOT EXISTS `{url.database}` "
-                    "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-                )
-            )
-            conn.commit()
-        tmp_engine.dispose()
-
+    if get_settings().app_env != "development":
+        raise RuntimeError("Select development mode to seed a disposable database")
+    from getpass import getpass
+    admin_password = getpass("Choose a synthetic administrator password (12+ characters): ")
+    if len(admin_password) < 12:
+        raise ValueError("Password too short")
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as session:
+        if session.query(User).first():
+            raise RuntimeError("Use an empty development database")
         seed_database(session)
+        session.query(User).filter_by(role="admin").one().password_hash = hash_password(admin_password)
+        session.commit()
     print("Database schema created and seeded successfully.")
